@@ -27,6 +27,22 @@ api_key = os.getenv("TMDB_API_KEY") or os.getenv("tmdb_api_key")
 main = Blueprint("main", __name__)
 
 
+def log_mood(user_id, mood):
+    """Record a mood pick so the agent's mood-history tool has data."""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO mood_logs (user_id, mood, timestamp) VALUES (%s, %s, NOW())",
+            (user_id, mood),
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:  # logging a mood must never break recommendations
+        logging.warning(f"Could not log mood: {e}")
+
+
 @main.route("/")
 def home():
     return render_template("home.html")
@@ -34,19 +50,14 @@ def home():
 
 @main.route("/search")
 def search():
-    query = request.args.get("query")
+    query = request.args.get("query", "").strip()
+    if not query:
+        return redirect(url_for("main.home"))
 
     url = "https://api.themoviedb.org/3/search/movie"
     params = {"api_key": api_key, "query": query}
-    try:
-        # response = requests.get(url, params=params)
-        # print(response)
-        data = fetch_tmdb_with_retry(url, params=params)
-    except requests.exceptions.ConnectionError as e:
-        logging.error(f"Connection error: {e}")
-    # data = response.json()
+    data = fetch_tmdb_with_retry(url, params=params)
     movies = data.get("results", []) if data else []
-    print(json.dumps(movies[0], indent=2))
     for movie in movies:
         overview = movie.get("overview", "")
         movie["predicted_mood"] = analyze_sentiment_polarity(overview)
@@ -98,6 +109,8 @@ def mood_recommendation():
     else:
         selected_mood = "sad"
     genre_ids = map_mood_to_genres().get(mood, [])
+    if current_user.is_authenticated and mood in map_mood_to_genres():
+        log_mood(current_user.id, mood)
     url = "https://api.themoviedb.org/3/discover/movie"
     params = {
         "api_key": api_key,
@@ -143,8 +156,8 @@ def couple_form():
                 "main.couple_recommendations",
                 mood_a=mood_a,
                 mood_b=mood_b,
-                **{f"genres_a": genre for genre in genres_a},
-                **{f"genres_b": genre for genre in genres_b},
+                genres_a=genres_a,
+                genres_b=genres_b,
             )
         )
 
@@ -211,47 +224,42 @@ def couple_recommendations():
 
 
 @main.route("/mark_watched", methods=["POST"])
+@login_required
 def mark_watched():
-    print("Mark watched called")
     movie_id = request.form.get("movie_id")
     movie_title = request.form.get("movie_title")
+    if not movie_id:
+        flash("Could not tell which movie to mark.", "warning")
+        return redirect(request.referrer or url_for("main.home"))
 
     conn = get_db_connection()
-
     cur = conn.cursor()
-
-    # Check if movie already exists
+    # One row per (user, movie); bump the count if it already exists.
     cur.execute(
-        "SELECT watch_count FROM watched_movies WHERE movie_id = %s", (movie_id,)
+        """
+        INSERT INTO watched_movies (user_id, movie_id, movie_title, watch_count, last_watched)
+        VALUES (%s, %s, %s, 1, NOW())
+        ON CONFLICT (user_id, movie_id)
+        DO UPDATE SET watch_count = watched_movies.watch_count + 1, last_watched = NOW()
+        RETURNING watch_count
+        """,
+        (current_user.id, movie_id, movie_title),
     )
-    result = cur.fetchone()
-
-    if result:
-        # Movie exists, update count
-        watch_count = result[0] + 1
-        cur.execute(
-            "UPDATE watched_movies SET watch_count = %s, last_watched = NOW() WHERE movie_id = %s",
-            (watch_count, movie_id),
-        )
-        if watch_count >= 3:
-            flash(
-                f"🎥 '{movie_title}' is now a Comfort Film! You've watched it {watch_count} times! 🧸"
-            )
-        else:
-            flash(f"Movie marked as watched! You've watched it {watch_count} time(s).")
-
-    else:
-        cur.execute(
-            "INSERT INTO watched_movies(movie_id, movie_title, watch_count, last_watched) VALUES (%s, %s, %s, NOW())",
-            (movie_id, movie_title, 1),
-        )
-        flash("Movie marked as watched!", category="success")
-
+    watch_count = cur.fetchone()[0]
     conn.commit()
     cur.close()
     conn.close()
 
-    return redirect(request.referrer)
+    if watch_count >= 3:
+        flash(
+            f"🎥 '{movie_title}' is now a Comfort Film! You've watched it {watch_count} times! 🧸"
+        )
+    elif watch_count > 1:
+        flash(f"Movie marked as watched! You've watched it {watch_count} times.")
+    else:
+        flash("Movie marked as watched!", category="success")
+
+    return redirect(request.referrer or url_for("main.home"))
 
 
 @main.route("/comfort_films")

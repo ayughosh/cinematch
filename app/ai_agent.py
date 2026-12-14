@@ -65,6 +65,7 @@ def ollama_fast_reply(text):
     )
 
     full_prompt = f"{system_prompt}\n\nUser: {text}\nAssistant:"
+    response_text = ""
 
     try:
         res = requests.post(
@@ -82,7 +83,7 @@ def ollama_fast_reply(text):
             if line:
                 chunk = json.loads(line.decode("utf-8"))
                 if "response" in chunk:
-                    response_text = chunk["response"]
+                    response_text += chunk["response"]
                 if chunk.get("done", False):
                     break
 
@@ -91,8 +92,7 @@ def ollama_fast_reply(text):
         # Note: The model may return a string with spaces, so we use strip() and lower()
         # to normalize the response
         # and check against the expected categories.
-        response_text = response_text.strip().lower()
-        return response_text
+        return response_text.strip()
     except Exception as e:
         return f"⚠️ Fast reply error: {str(e)}"
 
@@ -114,12 +114,13 @@ def ai_chat():
             f"You're helping {username}. Respond warmly and personally. {user_input}"
         )
     else:
-        user_id = 4  # fallback test user
+        # Logged-out users have no history, so never run the agent as someone else.
+        user_id = None
         prompt = user_input
 
     # Try to respond
     try:
-        if classify_input(user_input):
+        if user_id is None or classify_input(user_input):
             response = ollama_fast_reply(user_input)
         else:
             response = run_ai_agent(prompt, user_id=user_id)

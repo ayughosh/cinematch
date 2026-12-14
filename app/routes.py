@@ -23,7 +23,7 @@ import logging
 from dotenv import load_dotenv
 
 load_dotenv()
-api_key = os.getenv("tmdb_api_key")
+api_key = os.getenv("TMDB_API_KEY") or os.getenv("tmdb_api_key")
 main = Blueprint("main", __name__)
 
 

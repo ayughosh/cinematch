@@ -11,12 +11,11 @@ services:
       - ollama
     networks:
       - cinematch-net
+    env_file:
+      - .env
     environment:
-      - DATABASE_URL=postgresql://postgres:Ayushi11@db:5432/cinematch
-      - tmdb_api_key=8931e9e5f7f2bb72976518c992ff0a99
-      - SECRET_KEY=e488d317c6eab2c7b34bdca3a7287c1cb6b7193c3d3da62b
-      - POSTGRES_PASSWORD=Ayushi11
-      - BASE_URL="http://ollama:11434"
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-cinematch}
+      - BASE_URL=http://ollama:11434
     volumes:
       - .:/app
     working_dir: /app
@@ -28,9 +27,9 @@ services:
     container_name: cinematch_postgres
     restart: always
     environment:
-      - POSTGRES_DB=cinematch
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=Ayushi11
+      - POSTGRES_DB=${POSTGRES_DB:-cinematch}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:

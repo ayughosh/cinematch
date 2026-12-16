@@ -305,3 +305,13 @@ def test_made_up_pick_is_sent_back_once(fake_tmdb):
     reply, trace = run_agent([], "something light tonight", llm=llm)
     assert reply == "How about *Paddington 2* (2017)?"
     assert "The World's End is not in the facts" in llm.calls[1][-1]["content"]
+
+
+def test_made_up_streaming_service_is_corrected():
+    from app.agent import fix_streaming
+    facts = ("- The Grand Budapest Hotel (2014) · Comedy · not on a subscription service\n"
+             "- Paddington 2 (2017) · streams on Netflix, Prime Video")
+    assert fix_streaming("Try *The Grand Budapest Hotel* (2014)! Quirky fun. It streams on Prime Video.", facts) == \
+        "Try *The Grand Budapest Hotel* (2014)! Quirky fun. It isn't on a subscription streaming service in your region."
+    ok = "Try *Paddington 2* (2017). It streams on Netflix."
+    assert fix_streaming(ok, facts) == ok

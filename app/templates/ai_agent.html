@@ -1,32 +1,48 @@
-{% extends "base.html" %} {% block title %}Talk to AI - CineMatch{% endblock %}
+{% extends "base.html" %} {% block title %}Ask Melissa - CineMatch{% endblock %}
 {% block content %}
-<div class="container text-center mt-5">
-  <h2>🤖 Talk to Mellisa</h2>
-  <p>Type your query below and our smart assistant will help you!</p>
+<div class="container mt-5" style="max-width: 720px">
+  <h2 class="text-center">🤖 Ask Melissa</h2>
+  <p class="text-center text-muted">Tell me your mood, who you're watching with, or how much time you have. I'll pick one film and tell you where to stream it.</p>
 
-  <form id="ai-form" method="POST" action="/ai-chat" onsubmit="document.getElementById('loading').style.display='block';">
-    <textarea
-      name="user_input"
-      class="form-control mb-3"
-      rows="4"
-      placeholder="Ask me anything..."
-    ></textarea>
+  {% for m in chat %}
+    <div class="card mb-2 {% if m.role == 'user' %}bg-light ml-5{% else %}mr-5{% endif %}">
+      <div class="card-body py-2">
+        <small class="text-muted">{{ 'You' if m.role == 'user' else 'Melissa' }}</small>
+        <p class="mb-0" style="white-space: pre-wrap">{{ m.content }}</p>
+      </div>
+    </div>
+  {% endfor %}
+
+  {% if trace %}
+    <details class="mb-3">
+      <summary class="text-muted">How Melissa decided ({{ trace|selectattr('type', 'equalto', 'tool')|list|length }} tool calls)</summary>
+      <ol class="small mt-2">
+        {% for t in trace %}
+          {% if t.type == 'tool' %}
+            <li><code>{{ t.name }}({{ t.args|tojson }})</code><br /><span class="text-muted">{{ t.result }}</span></li>
+          {% elif t.type == 'limit' %}
+            <li>Stopped after {{ t.step }} steps without a final answer.</li>
+          {% else %}
+            <li>Answered.</li>
+          {% endif %}
+        {% endfor %}
+      </ol>
+    </details>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('ai.ai_chat') }}" onsubmit="document.getElementById('loading').style.display='block';">
+    <textarea name="user_input" class="form-control mb-2" rows="3" placeholder="e.g. Tired, watching with my partner, under 2 hours" required></textarea>
     <button type="submit" class="btn btn-primary">Send</button>
   </form>
-  <!-- Spinner -->
-  <div id="loading" style="display: none; text-align: center; margin-top: 20px">
-    <div class="spinner-border text-info" role="status">
-      <span class="visually-hidden">Thinking...</span>
-    </div>
-    <p>Thinking...</p>
-  </div>
-  <!-- Response -->
-  {% if response %}
-    <div id="ai-response" class="mt-4">
-      <h5>Response:</h5>
-      <p>{{ response }}</p>
-    </div>
+  {% if chat %}
+    <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="mt-2">
+      <button type="submit" class="btn btn-link btn-sm p-0">Start over</button>
+    </form>
   {% endif %}
+
+  <div id="loading" style="display: none; text-align: center; margin-top: 20px">
+    <div class="spinner-border text-info" role="status"></div>
+    <p>Thinking...</p>
   </div>
 </div>
 {% endblock %}

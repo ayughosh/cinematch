@@ -1,22 +1,19 @@
 {% extends "base.html" %} {% block title %}Ask Melissa - CineMatch{% endblock %}
 {% block content %}
-<div class="container mt-5" style="max-width: 720px">
-  <h2 class="text-center">🤖 Ask Melissa</h2>
-  <p class="text-center text-muted">Tell me your mood, who you're watching with, or how much time you have. I'll pick one film and tell you where to stream it.</p>
+<div class="chat-wrap">
+  <div class="text-center mb-4">
+    <h1 class="cm-title">🤖 Ask Melissa</h1>
+    <p class="cm-sub">Tell me your mood, who you're watching with, or how much time you have. I'll pick one film and tell you where to stream it.</p>
+  </div>
 
   {% for m in chat %}
-    <div class="card mb-2 {% if m.role == 'user' %}bg-light ml-5{% else %}mr-5{% endif %}">
-      <div class="card-body py-2">
-        <small class="text-muted">{{ 'You' if m.role == 'user' else 'Melissa' }}</small>
-        <p class="mb-0" style="white-space: pre-wrap">{{ m.content }}</p>
-      </div>
-    </div>
+    <div class="bubble {{ m.role }}"><span class="who">{{ 'You' if m.role == 'user' else 'Melissa' }}</span>{{ m.content }}</div>
   {% endfor %}
 
   {% if trace %}
-    <details class="mb-3">
-      <summary class="text-muted">How Melissa decided ({{ trace|selectattr('type', 'equalto', 'tool')|list|length }} tool calls)</summary>
-      <ol class="small mt-2">
+    <details class="cm-card trace my-3 py-3">
+      <summary class="cm-sub">How Melissa decided ({{ trace|selectattr('type', 'equalto', 'tool')|list|length }} tool calls)</summary>
+      <ol class="mt-2 mb-0">
         {% for t in trace %}
           {% if t.type == 'tool' %}
             <li><code>{{ t.name }}({{ t.args|tojson }})</code><br /><span class="text-muted">{{ t.result }}</span></li>
@@ -30,19 +27,34 @@
     </details>
   {% endif %}
 
-  <form method="POST" action="{{ url_for('ai.ai_chat') }}" onsubmit="document.getElementById('loading').style.display='block';">
-    <textarea name="user_input" class="form-control mb-2" rows="3" placeholder="e.g. Tired, watching with my partner, under 2 hours" required></textarea>
-    <button type="submit" class="btn btn-primary">Send</button>
+  <form id="chat-form" method="POST" action="{{ url_for('ai.ai_chat') }}" class="mt-4">
+    {% if not chat %}
+      <div class="suggestions">
+        {% for s in ["I'm tired, something light under 2 hours", "Date night, we like thrillers", "A Korean film that will make me cry", "Something like my comfort films"] %}
+          <button type="button" class="btn btn-ghost btn-sm" onclick="this.form.user_input.value = this.textContent; this.form.requestSubmit();">{{ s }}</button>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <textarea name="user_input" class="form-control mb-2" rows="2" placeholder="e.g. Tired, watching with my partner, under 2 hours" required></textarea>
+    <div class="d-flex justify-content-between align-items-center">
+      <button type="submit" class="btn btn-cm">Send</button>
+      <span id="loading" class="cm-sub" style="display: none">Melissa is thinking… 🎞️</span>
+    </div>
   </form>
   {% if chat %}
-    <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="mt-2">
-      <button type="submit" class="btn btn-link btn-sm p-0">Start over</button>
+    <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="mt-3">
+      <button type="submit" class="btn btn-link btn-sm p-0 text-muted">Start over</button>
     </form>
   {% endif %}
-
-  <div id="loading" style="display: none; text-align: center; margin-top: 20px">
-    <div class="spinner-border text-info" role="status"></div>
-    <p>Thinking...</p>
-  </div>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const chatForm = document.getElementById("chat-form");
+  chatForm.addEventListener("submit", () => { document.getElementById("loading").style.display = "inline"; });
+  chatForm.user_input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); chatForm.requestSubmit(); }
+  });
+  window.scrollTo(0, document.body.scrollHeight);
+</script>
 {% endblock %}

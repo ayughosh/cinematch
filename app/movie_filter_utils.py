@@ -18,6 +18,7 @@ def get_movies_by_filter(
         "with_genres": ",".join(genre_ids) if genre_ids else None,
         "with_original_language": language,
         "primary_release_year": year,
+        "vote_count.gte": 50,
     }
     # Remove empty params
     params = {k: v for k, v in params.items() if v}

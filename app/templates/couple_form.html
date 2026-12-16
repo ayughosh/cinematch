@@ -1,65 +1,38 @@
 {% extends "base.html" %} {% block title %}Couple Mode - CineMatch{% endblock %}
 {% block content %}
-<h2 class="text-center mb-4">💑 Couple Mode</h2>
-<p class="text-center">
-  Tell us how you both feel and what you like — we'll find something you'll both
-  enjoy!
-</p>
+{% set moods = [('Happy','😊'), ('Romantic','❤️'), ('Thrilling','😲'), ('Sad','😢'), ('Intense','🔥'), ('Tired','😴')] %}
+{% set genres = [('35','Comedy'), ('18','Drama'), ('10749','Romance'), ('28','Action'), ('27','Horror'), ('16','Animation'), ('53','Thriller'), ('878','Sci-Fi'), ('12','Adventure'), ('14','Fantasy'), ('9648','Mystery'), ('10751','Family')] %}
+<section class="cm-hero pb-2">
+  <h1>💑 <span>Couple Mode</span></h1>
+  <p class="cm-sub">Tell us how you both feel and what you like. We'll find something you'll both enjoy.</p>
+</section>
 
-<form action="/couple" method="get" class="container">
+<form action="{{ url_for('main.couple_form') }}" method="post">
   <div class="row">
-    <div class="col-md-6">
-      <h5>User A</h5>
-      <select name="mood_a" id="mood_a" class="form-control select2-clear" style"width:100%;">
-        <option value="">Select Mood</option>
-        <option value="Happy">😊 Happy</option>
-        <option value="Romantic">💖 Romantic</option>
-        <option value="Sad">😢 Sad</option>
-        <option value="Thrilling">😱 Thrilling</option>
-        <option value="Intense">🔥 Intense</option>
-      </select>
-      <label>Select Genres:</label>
-      <select name="genres_a" class="form-control mb-3" multiple>
-        <option value="35">Comedy</option>
-        <option value="18">Drama</option>
-        <option value="10749">Romance</option>
-        <option value="28">Action</option>
-        <option value="27">Horror</option>
-        <option value="16">Animation</option>
-      </select>
+    {% for who, label in [('a', 'Person 1'), ('b', 'Person 2')] %}
+    <div class="col-md-6 mb-3">
+      <div class="cm-card person-card h-100">
+        <h4 class="mb-3">{{ label }}</h4>
+        <label class="d-block mb-2">Mood</label>
+        <div class="pill-group mb-4">
+          {% for name, emoji in moods %}
+            <input type="radio" name="mood_{{ who }}" id="mood_{{ who }}_{{ name }}" value="{{ name }}" />
+            <label for="mood_{{ who }}_{{ name }}">{{ emoji }} {{ name }}</label>
+          {% endfor %}
+        </div>
+        <label class="d-block mb-2">Genres they like</label>
+        <div class="pill-group">
+          {% for gid, gname in genres %}
+            <input type="checkbox" name="genres_{{ who }}" id="genre_{{ who }}_{{ gid }}" value="{{ gid }}" />
+            <label for="genre_{{ who }}_{{ gid }}">{{ gname }}</label>
+          {% endfor %}
+        </div>
+      </div>
     </div>
-
-    <div class="col-md-6">
-      <h5>User B</h5>
-      <select name="mood_b" id="mood_b" class="form-control select2-clear" style="width:100%;">
-        <option value="">Select Mood</option>
-        <option value="Happy">😊 Happy</option>
-        <option value="Romantic">💖 Romantic</option>
-        <option value="Sad">😢 Sad</option>
-        <option value="Thrilling">😱 Thrilling</option>
-        <option value="Intense">🔥 Intense</option>
-      </select>
-      <label>Select Genres:</label>
-      <select name="genres_b" class="form-control mb-3" multiple>
-        <option value="35">Comedy</option>
-        <option value="18">Drama</option>
-        <option value="10749">Romance</option>
-        <option value="28">Action</option>
-        <option value="27">Horror</option>
-        <option value="16">Animation</option>
-      </select>
-    </div>
+    {% endfor %}
   </div>
-
-  <div class="text-center">
-    <button type="submit" class="btn btn-danger mt-3" href="">
-      🎬 Find Something for Both
-    </button>
+  <div class="text-center my-4">
+    <button type="submit" class="btn btn-cm btn-lg">🎬 Find something for both</button>
   </div>
 </form>
-{% if movies %}
-<h3 class="mt-5">🎉 Recommended for Both of You:</h3>
-<ul class="list-unstyled">
-  {% include "movie_list.html" %}
-</ul>
-{% endif %} {% endblock %}
+{% endblock %}

@@ -116,6 +116,7 @@ def mood_recommendation():
         "api_key": api_key,
         "with_genres": ",".join(genre_ids),
         "sort_by": "vote_average.desc",
+        "vote_count.gte": 300,  # skip obscure films rated 10/10 by a handful of people
     }
     movie_data = fetch_tmdb_with_retry(url, params=params)
     # response = requests.get(url, params=params)
@@ -198,8 +199,9 @@ def couple_recommendations():
     url = "https://api.themoviedb.org/3/discover/movie"
     params = {
         "api_key": api_key,
-        "with_genres": ",".join(final_genres),
+        "with_genres": "|".join(final_genres),  # any of the couple's genres
         "sort_by": "vote_average.desc",
+        "vote_count.gte": 300,  # skip obscure films rated 10/10 by a handful of people
     }
     try:
         movie_data = fetch_tmdb_with_retry(url, params=params)
@@ -310,8 +312,8 @@ def filter_form():
 def filter_movies():
     genre = request.args.get("genre")
     year = request.args.get("year")
-    language = request.args.get("language")
-    languagecode = map_language_name_to_code(language)
+    language = request.args.get("language") or ""
+    languagecode = map_language_name_to_code(language) if language else None
 
     genre_ids = map_genre_names_to_ids(genre)
     movies = get_movies_by_filter(genre_ids=genre_ids, year=year, language=languagecode)

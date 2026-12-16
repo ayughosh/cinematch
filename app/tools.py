@@ -70,7 +70,7 @@ def search_movies(ctx, query):
     return {"results": [_brief(m) for m in data.get("results", [])[:5]]}
 
 
-def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True):
+def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True, match_all=False):
     genre_ids = map_genre_names_to_ids(genres or [])
     if mood:
         genre_ids += map_mood_to_genres().get(str(mood).capitalize(), [])
@@ -80,7 +80,7 @@ def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_r
         "vote_count.gte": 200,  # skip obscure titles with a handful of votes
     }
     if genre_ids:
-        params["with_genres"] = "|".join(sorted(set(genre_ids)))  # any of these genres
+        params["with_genres"] = ("," if match_all else "|").join(sorted(set(genre_ids)))  # all / any of these genres
     if year:
         params["primary_release_year"] = year
     if language:
@@ -91,9 +91,9 @@ def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_r
     seen = _watched_ids(ctx.user_id) if exclude_watched else set()
     movies = [_brief(m) for m in data.get("results", []) if m.get("id") not in seen][:5]
     # Attach streaming info up front so the model rarely needs a where_to_watch round-trip.
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for movie, providers in zip(movies, pool.map(_streaming, [m["id"] for m in movies[:3]])):
-            movie["stream"] = providers
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for movie, providers in zip(movies, pool.map(_streaming, [m["id"] for m in movies])):
+            movie["stream"] = providers or "not on a subscription service"
     return {"results": movies}
 
 
@@ -177,7 +177,7 @@ TOOL_SPECS = [
     _spec("search_movies", "Find movies by title or keywords.",
           {"query": {"type": "string", "description": "Title or keywords"}}, ["query"]),
     _spec("discover_movies",
-          "Find well-rated movies by genre, mood, year or language. Skips watched films. Top results include where they stream.",
+          "Find well-rated movies by genre, mood, year or language. Skips watched films. Results include where they stream.",
           {
               "genres": {"type": "array", "items": {"type": "string", "enum": GENRES}},
               "mood": {"type": "string", "enum": MOODS},

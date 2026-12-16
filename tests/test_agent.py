@@ -4,7 +4,7 @@ import json
 import pytest
 
 import app.tools as tools
-from app.agent import run_agent
+from app.agent import detect_title, is_small_talk, run_agent, stream_agent
 
 
 class FakeLLM:
@@ -13,10 +13,17 @@ class FakeLLM:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.calls = []
+        self.tools_sent = []
 
-    def chat(self, messages, tools=None):
+    def chat_stream(self, messages, tools=None, max_tokens=None):
         self.calls.append([dict(m) for m in messages])
-        return self.replies.pop(0)
+        self.tools_sent.append(bool(tools))
+        reply = self.replies.pop(0)
+        text = reply.get("content") or ""
+        if text:  # stream it in two chunks, like Ollama does
+            yield "text", text[: len(text) // 2]
+            yield "text", text[len(text) // 2:]
+        yield "message", reply
 
 
 def tool_call(name, **args):
@@ -46,11 +53,44 @@ def fake_tmdb(monkeypatch):
 
 
 def test_plain_answer_needs_no_tools(fake_tmdb):
-    llm = FakeLLM({"content": "Hi! Tell me your mood."})
-    reply, trace = run_agent([], "hello", llm=llm)
-    assert reply == "Hi! Tell me your mood."
-    assert [t["type"] for t in trace] == ["answer", "total"]
-    assert fake_tmdb == []  # no mood word, so nothing was prefetched
+    llm = FakeLLM({"content": "Hi! I'm great. Want a pick for tonight?"})
+    events = list(stream_agent([], "hey, how are you doing?", user_id=7, llm=llm))
+    assert "".join(e["text"] for e in events if e["type"] == "text") == "Hi! I'm great. Want a pick for tonight?"
+    assert [t["type"] for t in events[-1]["trace"]] == ["chat", "total"]
+    assert llm.tools_sent == [False]  # small talk: no tool list sent to the model
+    assert fake_tmdb == []  # and nothing was looked up
+
+
+@pytest.mark.parametrize("text,small", [
+    ("hey how are you?", True), ("what's your name", True), ("thanks!", True),
+    ("recommend a movie", False), ("I'm tired", False), ("Something like Interstellar", False),
+])
+def test_small_talk_detection(text, small):
+    assert is_small_talk(text) is small
+
+
+def test_title_is_prefetched_with_streaming(fake_tmdb, monkeypatch):
+    monkeypatch.setattr(tools, "fetch_tmdb_with_retry", lambda url, params=None, **kw: (
+        {"results": [{"id": 2, "title": "Paddington 2", "release_date": "2017-11-10", "genre_ids": [35]}]}
+        if url.endswith("/search/movie") else
+        {"results": {tools.WATCH_REGION: {"flatrate": [{"provider_name": "Netflix"}]}}}))
+    assert detect_title("Where can I stream Paddington 2?") == "Paddington 2"
+    llm = FakeLLM({"content": "Paddington 2 is on Netflix."})
+    reply, trace = run_agent([], "Where can I stream Paddington 2?", llm=llm)
+    assert len(llm.calls) == 1
+    assert "Netflix" in llm.calls[0][0]["content"]
+    assert [t["name"] for t in trace if t["type"] == "prefetch"] == ["search_movies", "where_to_watch"]
+
+
+def test_tool_call_written_as_text_is_still_run(fake_tmdb):
+    llm = FakeLLM(
+        {"content": 'Let me check. {"name": "where_to_watch", "arguments": {"movie_id": 2}}'},
+        {"content": "It's on Netflix."},
+    )
+    events = list(stream_agent([], "recommend a movie", llm=llm))
+    assert {"type": "reset"} in events  # the raw tool-call text is wiped from the screen
+    assert events[-1]["reply"] == "It's on Netflix."
+    assert any(t.get("name") == "where_to_watch" for t in events[-1]["trace"] if t["type"] == "tool")
 
 
 def test_mood_message_is_answered_in_one_model_call(fake_tmdb):
@@ -107,7 +147,7 @@ def test_unknown_tool_and_string_arguments(fake_tmdb):
         {"content": "", "tool_calls": [{"function": {"name": "where_to_watch", "arguments": '{"movie_id": 2}'}}]},
         {"content": "done"},
     )
-    reply, trace = run_agent([], "x", llm=llm)
+    reply, trace = run_agent([], "recommend a movie", llm=llm)
     assert reply == "done"
     tools_run = [t for t in trace if t["type"] == "tool"]
     assert "Unknown tool" in tools_run[0]["result"]
@@ -116,6 +156,14 @@ def test_unknown_tool_and_string_arguments(fake_tmdb):
 
 def test_step_limit_stops_a_looping_model(fake_tmdb):
     llm = FakeLLM(*[tool_call("search_movies", query="x")] * 3)
-    reply, trace = run_agent([], "x", llm=llm, max_steps=3)
+    reply, trace = run_agent([], "recommend a movie", llm=llm, max_steps=3)
     assert {"type": "limit", "step": 3} in trace
     assert "circles" in reply
+
+
+def test_think_blocks_are_hidden_even_when_split():
+    from app.llm import ThinkFilter
+
+    f = ThinkFilter()
+    chunks = ["<thi", "nk>let me reason", "</th", "ink>Hi there", "! a<b ok"]
+    assert "".join(f.feed(c) for c in chunks) == "Hi there! a<b ok"

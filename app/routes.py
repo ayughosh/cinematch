@@ -70,27 +70,17 @@ def search():
 
 @main.route("/suggest", methods=["GET"])
 def suggest():
-    try:
-        query = request.args.get("q", "")
-    except Exception as e:
-        print("Error fetching query:", e)
-        print(query)
-
-    if not query:
-        print("No query provided")
-        # Handle the case where no query is provided
+    """Title autocomplete. Never errors: on any TMDB problem it just suggests nothing."""
+    query = request.args.get("q", "").strip()
+    if len(query) < 2:
         return jsonify({"suggestions": []})
-
-    url = "https://api.themoviedb.org/3/search/movie"
-    params = {"api_key": api_key, "query": query}
-
-    response = requests.get(url, params=params)
-    data = response.json()
-    suggestions = [movie["title"] for movie in data.get("results", [])][
-        :5
-    ]  # Top 5 matches
-
-    return jsonify({"suggestions": suggestions})
+    data = fetch_tmdb_with_retry(
+        "https://api.themoviedb.org/3/search/movie",
+        params={"api_key": api_key, "query": query},
+        retries=1,
+    )
+    results = (data or {}).get("results", []) if isinstance(data, dict) else []
+    return jsonify({"suggestions": [m.get("title") for m in results if m.get("title")][:5]})
 
 
 @main.route("/mood")

@@ -19,5 +19,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 EXPOSE 5000
 
 # Start your Flask app using Gunicorn in production mode
-CMD ["gunicorn", "-w", "2", "--timeout", "120", "-b", "0.0.0.0:5000", "run:app"]
+# gthread workers keep long, streamed Melissa replies alive (sync workers were killed after 120s)
+CMD ["gunicorn", "-w", "2", "--worker-class", "gthread", "--threads", "8", "--timeout", "300", "-b", "0.0.0.0:5000", "run:app"]
 

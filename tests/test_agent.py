@@ -175,6 +175,9 @@ def test_think_blocks_are_hidden_even_when_split():
     ("hey how are you", ["I'm", " doing great!"], "I'm doing great!"),
     ("hey", ["Sure /no_think thing"], "Sure thing"),
     ("hey", ["Hey!"], "Hey!"),
+    ("hi", ["Hi", " there! 👋 How can I help?"], "Hi there! 👋 How can I help?"),
+    ("hi", ["Hidden gems coming up!"], "Hidden gems coming up!"),
+    ("recommend a film", ["Recommend a film? ", "Sure: Coco."], "Sure: Coco."),
 ])
 def test_echo_of_user_message_is_dropped(user, chunks, expected):
     from app.agent import EchoFilter
@@ -238,3 +241,25 @@ def test_titles_in_reply():
     from app.agent import titles_in_reply
     assert titles_in_reply("Try **The Love Bug** (1968). Or *Up* (2009).") == ["The Love Bug", "Up"]
     assert titles_in_reply('I\'ll go with "Forrest Gump" (1994) on Netflix.') == ["Forrest Gump"]
+
+
+def test_filter_without_genre_does_not_crash(monkeypatch):
+    from app import create_app
+    import app.movie_filter_utils as mfu
+    monkeypatch.setattr(mfu, "fetch_tmdb_with_retry", lambda url, params=None: {"results": []})
+    res = create_app().test_client().get("/filter")
+    assert res.status_code == 200
+
+
+def test_tmdb_outage_shows_retry_notice(monkeypatch):
+    from app import create_app
+    import app.network_utils as nu
+    import requests
+
+    def boom(*a, **k):
+        raise requests.exceptions.ConnectionError("offline")
+    monkeypatch.setattr(nu.requests, "get", boom)
+    monkeypatch.setattr(nu.time, "sleep", lambda s: None)
+    page = create_app().test_client().get("/filter?genre=Comedy").data.decode()
+    assert "couldn't reach the movie database" in page and "Retry" in page
+    assert "No movies found" not in page

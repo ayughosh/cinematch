@@ -58,11 +58,21 @@
 </div>
 {% else %}
 <div class="empty-state cm-card">
-  <div class="big">🍿</div>
-  {% if comfort_mode %}
-    <p>No comfort films yet. Mark a movie as watched three times and it shows up here.</p>
+  {% if g.tmdb_error %}
+  <div class="big">📡</div>
+    {% if g.tmdb_error == "key" %}
+    <p>The movie database (TMDB) rejected Cinematch's API key, so no movies could be loaded. Check <code>TMDB_API_KEY</code> in your <code>.env</code>.</p>
+    {% else %}
+    <p>We couldn't reach the movie database (TMDB) just now, so no movies could be loaded. Check your connection and try again.</p>
+    {% endif %}
+  <a href="{{ request.url }}" class="btn btn-cm mt-2 mr-2">Retry</a>
   {% else %}
+  <div class="big">🍿</div>
+    {% if comfort_mode %}
+    <p>No comfort films yet. Mark a movie as watched three times and it shows up here.</p>
+    {% else %}
     <p>No movies found. Try another search or mood.</p>
+    {% endif %}
   {% endif %}
   <a href="{{ url_for('main.home') }}" class="btn btn-cm mt-2">Back to home</a>
 </div>

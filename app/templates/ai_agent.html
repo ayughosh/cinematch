@@ -103,6 +103,7 @@
 
   // Light markdown for replies: **bold** and *italic* only, applied to escaped text.
   function renderMarkdown(el) {
+    el.dataset.raw = el.textContent;  // keep the original text for the chat history
     const esc = el.textContent.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     el.innerHTML = esc.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\*(?!\s)(.+?)\*/g, "<em>$1</em>");
   }
@@ -146,8 +147,17 @@
       (total ? ` · ${(total.ms / 1000).toFixed(1)}s with ${esc(total.model)}` : "") + `</summary><ol class="mt-2 mb-0">${items}</ol></details>`;
   }
 
+  // The conversation as the user sees it, sent with every message so Melissa can read it all.
+  function chatHistory() {
+    return [...messages.querySelectorAll(".bubble")].map((b) => {
+      const body = b.querySelector("span:last-child");
+      return { role: b.classList.contains("user") ? "user" : "assistant", content: body.dataset.raw ?? body.textContent };
+    }).filter((m) => m.content.trim() && !m.content.startsWith("⚠️")).slice(-12);
+  }
+
   async function send(text) {
     if (!text.trim()) return;
+    const history = chatHistory();
     document.getElementById("suggestions")?.remove();
     document.getElementById("chat-hero").hidden = true;
     document.getElementById("trace").innerHTML = "";
@@ -163,7 +173,7 @@
     let done = null;
     try {
       const res = await fetch("{{ url_for('ai.ai_chat_stream') }}", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history }),
       });
       if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
       const reader = res.body.getReader();

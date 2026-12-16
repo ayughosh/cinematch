@@ -188,3 +188,53 @@ def test_model_that_only_parrots_the_question_is_nudged(fake_tmdb):
     reply, trace = run_agent([], "Movies like Gone Girl", llm=llm)
     assert reply == "Try Parasite (2019)."
     assert len(llm.calls) == 2
+
+
+# --- Conversation memory -------------------------------------------------
+
+MOVIE_CHAT = [
+    {"role": "user", "content": "recommend something light"},
+    {"role": "assistant", "content": "Try **Paddington 2** (2017) on Netflix, pure warmth."},
+]
+
+
+def test_small_talk_reads_the_whole_chat(fake_tmdb):
+    history = [{"role": "user", "content": f"msg {i}"} for i in range(10)]
+    llm = FakeLLM({"content": "Sure!"})
+    run_agent(history, "hey again", llm=llm)
+    assert len(llm.calls[0]) == 1 + 10 + 1  # system + every earlier message + this one
+
+
+@pytest.mark.parametrize("text,small", [
+    ("any other one?", False), ("what is it about?", False), ("I already asked for something", False),
+    ("thanks!", True), ("hey", True),
+])
+def test_follow_ups_after_movie_talk_are_not_small_talk(text, small):
+    assert is_small_talk(text, MOVIE_CHAT) is small
+
+
+def test_what_is_it_about_uses_tmdb_overview(fake_tmdb, monkeypatch):
+    plot = "Paddington, now happily settled with the Brown family, picks up odd jobs to buy a gift."
+    monkeypatch.setitem(tools.TOOLS, "search_movies", lambda ctx, query: {"results": [
+        {"id": 2, "title": "Paddington 2", "year": "2017", "genres": ["Comedy"], "overview": plot}]})
+    monkeypatch.setitem(tools.TOOLS, "where_to_watch", lambda ctx, movie_id: {"stream": ["Netflix"]})
+    llm = FakeLLM({"content": "A bear takes odd jobs to buy a gift."})
+    reply, trace = run_agent(MOVIE_CHAT, "what is it about?", llm=llm)
+    system = llm.calls[0][0]["content"]
+    assert plot in system and "overview" in system
+    assert any(t.get("name") == "search_movies" and t["args"] == {"query": "Paddington 2"} for t in trace)
+
+
+def test_any_other_recommendation_redoes_request_without_repeats(fake_tmdb):
+    llm = FakeLLM({"content": "How about something else?"})
+    reply, trace = run_agent(MOVIE_CHAT, "any other recommendation?", llm=llm)
+    system = llm.calls[0][0]["content"]
+    assert "Already suggested in this chat (pick something DIFFERENT): Paddington 2" in system
+    assert any(t.get("args") == {"mood": "Tired"} for t in trace)  # "light" from the earlier message
+    assert llm.calls[0][1:3] == MOVIE_CHAT  # and the model sees the chat itself
+
+
+def test_titles_in_reply():
+    from app.agent import titles_in_reply
+    assert titles_in_reply("Try **The Love Bug** (1968). Or *Up* (2009).") == ["The Love Bug", "Up"]
+    assert titles_in_reply('I\'ll go with "Forrest Gump" (1994) on Netflix.') == ["Forrest Gump"]

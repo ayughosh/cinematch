@@ -10,7 +10,8 @@ from app.llm import LLMError, OllamaChat
 
 ai_bp = Blueprint("ai", __name__)
 
-HISTORY_LIMIT = 8  # messages kept in the (cookie) session for follow-up questions
+HISTORY_LIMIT = 12  # messages (6 turns) Melissa reads on every request
+MESSAGE_CHARS = 600  # per message; keeps the prompt short and the session cookie under 4 KB
 MODEL_DOWN = "⚠️ I can't reach my brain (the language model) right now. If Ollama is still downloading the model, give it a minute and try again."
 
 
@@ -22,13 +23,23 @@ def _who():
 
 def _remember(user_input, reply, trace):
     history = session.get("chat", []) + [
-        {"role": "user", "content": user_input[:1000]},
-        {"role": "assistant", "content": reply[:1000]},
+        {"role": "user", "content": user_input[:MESSAGE_CHARS]},
+        {"role": "assistant", "content": reply[:MESSAGE_CHARS]},
     ]
     session["chat"] = history[-HISTORY_LIMIT:]
-    session["last_trace"] = [
-        {k: (str(v)[:160] if k == "result" else v) for k, v in t.items()} for t in trace
-    ][:12]
+    # Tool results are left out: they made the cookie big enough for browsers to drop it.
+    session["last_trace"] = [{k: v for k, v in t.items() if k != "result"} for t in trace][:12]
+
+
+def _clean_history(raw):
+    """History the page sends: the chat exactly as the user sees it. Only plain user/assistant text."""
+    if not isinstance(raw, list):
+        return None
+    history = []
+    for m in raw[-HISTORY_LIMIT:]:
+        if isinstance(m, dict) and m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip():
+            history.append({"role": m["role"], "content": str(m["content"])[:MESSAGE_CHARS]})
+    return history
 
 
 @ai_bp.route("/ai-agent")
@@ -59,10 +70,14 @@ def ai_chat():
 @ai_bp.route("/ai-chat/stream", methods=["POST"])
 def ai_chat_stream():
     """Streams the reply as newline-delimited JSON events (see agent.stream_agent)."""
-    user_input = (request.get_json(silent=True) or {}).get("message", "").strip()[:1000]
+    data = request.get_json(silent=True) or {}
+    user_input = str(data.get("message", "")).strip()[:1000]
     if not user_input:
         return jsonify({"error": "empty message"}), 400
-    history = session.get("chat", [])
+    # Prefer the chat the page shows; it can't miss a turn whose save hasn't landed yet.
+    history = _clean_history(data.get("history"))
+    if history is None:
+        history = session.get("chat", [])[-HISTORY_LIMIT:]
     user_id, username = _who()
 
     def events():
@@ -81,7 +96,7 @@ def ai_chat_stream():
 def ai_chat_save():
     """The cookie session can't change mid-stream, so the page saves the finished turn here."""
     data = request.get_json(silent=True) or {}
-    user_input, reply = str(data.get("message", ""))[:1000], str(data.get("reply", ""))[:1000]
+    user_input, reply = str(data.get("message", "")), str(data.get("reply", ""))
     trace = data.get("trace") if isinstance(data.get("trace"), list) else []
     if user_input and reply:
         _remember(user_input, reply, [t for t in trace if isinstance(t, dict)])

@@ -4,7 +4,7 @@ from app.genre_mapping import get_genre_names
 from app.language_mapping import get_language_name
 from app.mood_utils import analyze_sentiment_polarity
 
-api_key = os.getenv("tmdb_api_key")
+api_key = os.getenv("TMDB_API_KEY") or os.getenv("tmdb_api_key")
 
 
 def get_movies_by_filter(

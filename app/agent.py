@@ -28,7 +28,8 @@ MAX_STEPS = 4
 PERSONA = "You are Melissa, Cinematch's friendly movie companion."
 
 SMALL_TALK_PROMPT = PERSONA + """ Chat naturally and warmly, like a friend, in 1-3 short sentences.
-If it fits, offer to pick a movie for tonight. Don't recommend specific titles in small talk."""
+Read the whole conversation so far: if the user refers to something said earlier, answer in that context.
+If it fits, offer to pick a movie for tonight. Don't recommend new titles or describe any film's plot here."""
 
 SYSTEM_PROMPT = PERSONA + """ End the "what do we watch tonight?" decision fast.
 - Give ONE confident pick: title (year), one-line why, and where it streams if known. At most two backups.
@@ -36,6 +37,8 @@ SYSTEM_PROMPT = PERSONA + """ End the "what do we watch tonight?" decision fast.
 - If the facts below already answer the request, reply straight away without calling tools.
 - Don't pick films the user already watched (unless they ask to rewatch something).
 - Only state where a film streams if the facts say so; never guess a service.
+- Describe what a film is about ONLY from its "overview" in the facts. Don't add details it doesn't give (no directors, cast or awards unless the facts list them). If there's no overview, say you're not sure instead of guessing.
+- Read the whole conversation: "it", "that one" or "another one" refer to films mentioned earlier.
 - Don't repeat the user's message back to them. Keep replies under 70 words, warm and casual."""
 
 # Words in a message that map to one of Cinematch's moods, for prefetching.
@@ -67,9 +70,54 @@ def detect_title(text):
     return m.group(1).strip(" '\"”") if m else None
 
 
-def is_small_talk(text):
-    """Greetings and chit-chat: short messages with no sign of a movie request."""
-    return len(text.split()) <= 15 and not re.search(MOVIE_WORDS, text, re.IGNORECASE)
+# Follow-ups that only make sense with the earlier chat ("any other one?", "what is it about?").
+FOLLOW_UP = re.compile(r"\b(another|other|others|else|different|more|instead|next|again|that one|this one|it|its|it's|"
+                       r"plot|story|about|already|asked|earlier|before|first one|second one|last one|which)\b", re.IGNORECASE)
+ABOUT_IT = re.compile(r"\b(about|plot|story|synopsis|what happens|tell me more|is it|was it|any good|worth)\b", re.IGNORECASE)
+WANTS_MORE = re.compile(r"\b(another|other|others|else|different|more|instead|next|alternative)\b", re.IGNORECASE)
+GREETING = re.compile(r"^\W*(hi|hey|hello|yo|thanks|thank you|thx|bye|good ?night|ok|okay|cool|nice|great|lol|how are you)\b",
+                      re.IGNORECASE)
+# Titles Melissa wrote in a reply: **Title** / *Title* / "Title", or Title (2014).
+REPLY_TITLE = re.compile(r"\*{1,2}([^*\n]{2,80}?)\*{1,2}|[\"“]([A-Z0-9][^\"”\n]{1,80}?)[\"”]|([A-Z0-9][\w'’:&.-]*(?:\s+[\w'’:&.-]+){0,7}?)\s*\((?:19|20)\d\d\)")
+
+
+def _movie_talk(text):
+    return bool(re.search(MOVIE_WORDS, text or "", re.IGNORECASE))
+
+
+def is_small_talk(text, history=()):
+    """Greetings and chit-chat: short messages with no sign of a movie request.
+    A follow-up to an earlier movie conversation ("any other one?") is not small talk."""
+    if len(text.split()) > 15 or _movie_talk(text):
+        return False
+    recent_movies = any(_movie_talk(m.get("content")) for m in list(history)[-4:])
+    if recent_movies and FOLLOW_UP.search(text) and not GREETING.match(text):
+        return False
+    return True
+
+
+def titles_in_reply(text):
+    """Film titles Melissa mentioned in an earlier reply, in order."""
+    titles = []
+    for m in REPLY_TITLE.finditer(text or ""):
+        title = (m.group(1) or m.group(2) or m.group(3) or "").strip(" .,:;!\"'")
+        title = re.sub(r"\s*\((?:19|20)\d\d\)$", "", title)
+        if title and title not in titles and len(title.split()) <= 8:
+            titles.append(title)
+    return titles
+
+
+def last_reply(history):
+    return next((m["content"] for m in reversed(history) if m.get("role") == "assistant"), "")
+
+
+def earlier_request(history):
+    """The most recent earlier user message that asked for picks (a mood, or "something like X"), for follow-ups."""
+    for m in reversed(history):
+        text = m.get("content", "") if m.get("role") == "user" else ""
+        if detect_mood(text) or (detect_title(text) and re.search(r"like|similar", text, re.IGNORECASE)):
+            return text
+    return None
 
 
 class EchoFilter:
@@ -135,8 +183,9 @@ def _prefetch(trace, name, args, ctx):
     return json.loads(result)
 
 
-def build_context(user_message, ctx, trace):
+def build_context(user_message, ctx, trace, history=()):
     """Fetch likely-needed data in code (fast) instead of via model tool calls (slow)."""
+    history = list(history)
     parts = []
     if ctx.user_id:
         items = _prefetch(trace, "get_watch_history", {"limit": 8}, ctx).get("watched", [])
@@ -148,18 +197,34 @@ def build_context(user_message, ctx, trace):
             parts.append("Moods picked this week: " + ", ".join(m["mood"] for m in moods[:5]))
 
     title = detect_title(user_message)
+    request_text = user_message
+    mentioned = titles_in_reply(last_reply(history))
+    if not title and not detect_mood(user_message) and mentioned:
+        if ABOUT_IT.search(user_message) and not WANTS_MORE.search(user_message):
+            # "What is it about?" -> look up the film Melissa just suggested, so the plot comes from TMDB.
+            title = mentioned[0]
+            for name in mentioned:  # prefer a film the user named, e.g. "what is Paddington about?"
+                if name.lower() in user_message.lower():
+                    title = name
+        elif WANTS_MORE.search(user_message):
+            # "Any other recommendation?" -> redo the earlier request, minus what was already suggested.
+            request_text = earlier_request(history) or user_message
+            title = detect_title(request_text)
+    if mentioned and WANTS_MORE.search(user_message):
+        parts.append("Already suggested in this chat (pick something DIFFERENT): " + ", ".join(mentioned))
     if title:
         found = _prefetch(trace, "search_movies", {"query": title}, ctx).get("results", [])
         if found:
             top = found[0]
             where = _prefetch(trace, "where_to_watch", {"movie_id": top["id"]}, ctx)
             top["stream"] = where.get("stream", [])
-            wants_similar = re.search(r"like|similar", user_message, re.IGNORECASE)
+            wants_similar = re.search(r"like|similar", request_text, re.IGNORECASE)
             if wants_similar and top.get("genres"):
                 similar = []
                 for genres in (top["genres"][:2], top["genres"][-1:]):  # both genres first, then the most specific one
                     found_similar = _prefetch(trace, "discover_movies", {"genres": genres, "match_all": True}, ctx).get("results", [])
-                    similar += [m for m in found_similar if m["id"] != top["id"] and m not in similar]
+                    similar += [m for m in found_similar
+                                if m["id"] != top["id"] and m not in similar and m.get("title") not in mentioned]
                     if len(similar) >= 3:
                         break
                 if similar:
@@ -168,9 +233,10 @@ def build_context(user_message, ctx, trace):
             else:
                 parts.append(f"Looked up '{title}': " + json.dumps(top, ensure_ascii=False))
 
-    mood = detect_mood(user_message)
+    mood = detect_mood(user_message) or (detect_mood(request_text) if request_text != user_message else None)
     if mood:
         results = _prefetch(trace, "discover_movies", {"mood": mood}, ctx).get("results", [])
+        results = [m for m in results if m.get("title") not in mentioned] or results
         if results:
             parts.append(f"Candidates for a {mood.lower()} mood (already fetched): " + json.dumps(results, ensure_ascii=False))
     return "\n".join(parts)
@@ -207,8 +273,8 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
         return {"type": "done", "reply": reply, "trace": trace}
 
     # Fast path: plain conversation, no tools, no lookups.
-    if is_small_talk(user_message):
-        messages = [{"role": "system", "content": SMALL_TALK_PROMPT}] + history[-4:] + [{"role": "user", "content": user_message}]
+    if is_small_talk(user_message, history):
+        messages = [{"role": "system", "content": SMALL_TALK_PROMPT}] + history + [{"role": "user", "content": user_message}]
         t, text, echo = time.perf_counter(), "", EchoFilter(user_message)
         for kind, value in llm.chat_stream(messages, max_tokens=120):
             if kind == "text":
@@ -221,7 +287,7 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
         return
 
     who = f"The user is {username} (logged in)." if user_id else "The user is not logged in."
-    context = build_context(user_message, ctx, trace)
+    context = build_context(user_message, ctx, trace, history)
     for t in trace:
         yield {"type": "step", **t}
     system = SYSTEM_PROMPT + "\n" + who + ("\nFacts:\n" + context if context else "")

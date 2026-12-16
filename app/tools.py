@@ -38,14 +38,14 @@ def _tmdb(path, **params):
     return fetch_tmdb_with_retry(f"{TMDB}{path}", params=params, retries=2)
 
 
-def _brief(movie):
+def _brief(movie, overview_chars=120):
     return {
         "id": movie.get("id"),
         "title": movie.get("title"),
         "year": (movie.get("release_date") or "")[:4],
         "rating": movie.get("vote_average"),
         "genres": get_genre_names(movie.get("genre_ids", [])),
-        "overview": (movie.get("overview") or "")[:120],
+        "overview": (movie.get("overview") or "")[:overview_chars],
     }
 
 
@@ -67,7 +67,8 @@ def search_movies(ctx, query):
     data = _tmdb("/search/movie", query=query)
     if not data:
         return {"error": "TMDB search failed"}
-    return {"results": [_brief(m) for m in data.get("results", [])[:5]]}
+    # The best match gets its full plot summary, so Melissa can describe it without guessing.
+    return {"results": [_brief(m, 500 if i == 0 else 120) for i, m in enumerate(data.get("results", [])[:5])]}
 
 
 def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True, match_all=False):

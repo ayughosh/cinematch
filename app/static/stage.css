@@ -282,3 +282,8 @@ html:not(.stage-gallery) .sheet-close { display: none; }
   .stage-home .mood-tile.ticket .name { font-size: 1.45rem; }
   .stage-home .note-card, .stage-home .note-tickets { width: min(300px, calc(100vw - 40px)); }
 }
+@media (min-width: 992px) and (max-width: 1279.98px) {
+  html.stage-3d .cm-nav .navbar-nav { flex-wrap: nowrap; }
+  html.stage-3d .cm-nav .nav-link { white-space: nowrap; font-size: 0.86rem; padding-left: 0.45rem !important; padding-right: 0.45rem !important; }
+  html.stage-3d .cm-nav .navbar-brand span { font-size: 1.3rem; }
+}

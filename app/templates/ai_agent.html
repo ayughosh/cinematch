@@ -1,60 +1,70 @@
 {% extends "base.html" %} {% block title %}Ask Melissa - CineMatch{% endblock %}
 {% block content %}
-<div class="chat-wrap">
-  <div class="text-center mb-4">
-    <h1 class="cm-title">🤖 Ask Melissa</h1>
-    <p class="cm-sub">Say hi, or tell me your mood, who you're watching with, or a film you love. I'll pick one and tell you where to stream it.</p>
-  </div>
+<div class="chat-shell">
+  <div class="chat-scroll" id="scroller">
+    <div class="chat-inner">
+      <div class="chat-hero text-center" id="chat-hero" {% if chat %}hidden{% endif %}>
+        <h1 class="cm-title">🤖 Ask Melissa</h1>
+        <p class="cm-sub">Say hi, or tell me your mood, who you're watching with, or a film you love. I'll pick one and tell you where to stream it.</p>
+      </div>
 
-  <div id="messages">
-    {% for m in chat %}
-      <div class="bubble {{ m.role }}"><span class="who">{{ 'You' if m.role == 'user' else 'Melissa' }}</span>{{ m.content }}</div>
-    {% endfor %}
-  </div>
-
-  <div id="trace">
-  {% if trace %}
-    {% set total = trace|selectattr('type', 'equalto', 'total')|first %}
-    <details class="cm-card trace my-3 py-3">
-      <summary class="cm-sub">How Melissa decided{% if total %} · {{ '%.1f'|format(total.ms / 1000) }}s with {{ total.model }}{% endif %}</summary>
-      <ol class="mt-2 mb-0">
-        {% for t in trace if t.type != 'total' %}
-          {% if t.type == 'prefetch' %}
-            <li>Looked up <code>{{ t.name }}({{ (t.args or {})|tojson }})</code> before asking the model <span class="text-muted">· {{ t.ms }}ms</span></li>
-          {% elif t.type == 'think' %}
-            <li>Model asked for tools <span class="text-muted">· {{ t.ms }}ms</span></li>
-          {% elif t.type == 'tool' %}
-            <li><code>{{ t.name }}({{ t.args|tojson }})</code> <span class="text-muted">· {{ t.ms }}ms</span><br /><span class="text-muted">{{ t.result }}</span></li>
-          {% elif t.type == 'chat' %}
-            <li>Small talk, so no tools or lookups <span class="text-muted">· {{ t.ms }}ms</span></li>
-          {% elif t.type == 'limit' %}
-            <li>Stopped after {{ t.step }} steps without a final answer.</li>
-          {% else %}
-            <li>Model wrote the answer <span class="text-muted">· {{ t.ms }}ms</span></li>
-          {% endif %}
-        {% endfor %}
-      </ol>
-    </details>
-  {% endif %}
-  </div>
-
-  <form id="chat-form" method="POST" action="{{ url_for('ai.ai_chat') }}" class="mt-4">
-    {% if not chat %}
-      <div class="suggestions" id="suggestions">
-        {% for s in ["Hey Melissa, how are you?", "I'm tired, something light", "Date night with my partner", "Something like Interstellar"] %}
-          <button type="button" class="btn btn-ghost btn-sm" data-suggest>{{ s }}</button>
+      <div id="messages">
+        {% for m in chat %}
+          <div class="bubble {{ m.role }}"><span class="who">{{ 'You' if m.role == 'user' else 'Melissa' }}</span><span>{{ m.content }}</span></div>
         {% endfor %}
       </div>
-    {% endif %}
-    <textarea name="user_input" class="form-control mb-2" rows="2" placeholder="e.g. Tired, watching with my partner, under 2 hours" required></textarea>
-    <div class="d-flex justify-content-between align-items-center">
-      <button type="submit" class="btn btn-cm" id="send">Send</button>
-      <span id="status" class="cm-sub"></span>
+
+      <div id="trace">
+      {% if trace %}
+        {% set total = trace|selectattr('type', 'equalto', 'total')|first %}
+        <details class="cm-card trace my-3 py-3">
+          <summary class="cm-sub">How Melissa decided{% if total %} · {{ '%.1f'|format(total.ms / 1000) }}s with {{ total.model }}{% endif %}</summary>
+          <ol class="mt-2 mb-0">
+            {% for t in trace if t.type != 'total' %}
+              {% if t.type == 'prefetch' %}
+                <li>Looked up <code>{{ t.name }}({{ (t.args or {})|tojson }})</code> before asking the model <span class="text-muted">· {{ t.ms }}ms</span></li>
+              {% elif t.type == 'think' %}
+                <li>Model asked for tools <span class="text-muted">· {{ t.ms }}ms</span></li>
+              {% elif t.type == 'tool' %}
+                <li><code>{{ t.name }}({{ t.args|tojson }})</code> <span class="text-muted">· {{ t.ms }}ms</span><br /><span class="text-muted">{{ t.result }}</span></li>
+              {% elif t.type == 'chat' %}
+                <li>Small talk, so no tools or lookups <span class="text-muted">· {{ t.ms }}ms</span></li>
+              {% elif t.type == 'limit' %}
+                <li>Stopped after {{ t.step }} steps without a final answer.</li>
+              {% else %}
+                <li>Model wrote the answer <span class="text-muted">· {{ t.ms }}ms</span></li>
+              {% endif %}
+            {% endfor %}
+          </ol>
+        </details>
+      {% endif %}
+      </div>
     </div>
-  </form>
-  <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="mt-3">
-    <button type="submit" class="btn btn-link btn-sm p-0 text-muted">Start over</button>
-  </form>
+  </div>
+
+  <button type="button" id="jump" class="jump-btn" aria-label="Jump to latest message" hidden>↓</button>
+
+  <div class="composer">
+    <form id="chat-form" method="POST" action="{{ url_for('ai.ai_chat') }}">
+      {% if not chat %}
+        <div class="suggestions" id="suggestions">
+          {% for s in ["Hey Melissa, how are you?", "I'm tired, something light", "Date night with my partner", "Something like Interstellar"] %}
+            <button type="button" class="btn btn-ghost btn-sm" data-suggest>{{ s }}</button>
+          {% endfor %}
+        </div>
+      {% endif %}
+      <div class="composer-box">
+        <textarea name="user_input" rows="1" placeholder="Message Melissa…" required></textarea>
+        <button type="submit" class="btn btn-cm" id="send" aria-label="Send">↑</button>
+      </div>
+    </form>
+    <div class="composer-meta">
+      <span id="status"></span>
+      <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="d-inline">
+        <button type="submit" class="btn btn-link btn-sm p-0 text-muted">Start over</button>
+      </form>
+    </div>
+  </div>
 </div>
 {% endblock %}
 {% block scripts %}
@@ -64,6 +74,46 @@
   const messages = document.getElementById("messages");
   const statusEl = document.getElementById("status");
   const sendBtn = document.getElementById("send");
+  const scroller = document.getElementById("scroller");
+  const jumpBtn = document.getElementById("jump");
+
+  // Follow new text only while the user is at (or near) the bottom, like ChatGPT/Claude.
+  let stickToBottom = true;
+  const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+  function scrollToBottom(smooth) {
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }
+  // Only the user's own scrolling (wheel, touch, keys, scrollbar) can unstick it;
+  // layout changes such as new text or a resized window must not.
+  let userScrolling = false;
+  ["wheel", "touchmove", "keydown", "pointerdown"].forEach((ev) =>
+    scroller.addEventListener(ev, () => { userScrolling = true; }, { passive: true }));
+  ["pointerup", "touchend"].forEach((ev) => window.addEventListener(ev, () => setTimeout(() => { userScrolling = false; }, 150)));
+  scroller.addEventListener("scroll", () => {
+    if (atBottom()) stickToBottom = true;
+    else if (userScrolling) stickToBottom = false;
+    jumpBtn.hidden = atBottom();
+    clearTimeout(scroller._idle);
+    scroller._idle = setTimeout(() => { userScrolling = false; }, 200);
+  });
+  jumpBtn.addEventListener("click", () => { stickToBottom = true; scrollToBottom(true); });
+  const follow = () => { if (stickToBottom) scrollToBottom(false); };
+  // Keep the latest message in view when the window or keyboard resizes the page.
+  new ResizeObserver(follow).observe(scroller);
+
+  // Light markdown for replies: **bold** and *italic* only, applied to escaped text.
+  function renderMarkdown(el) {
+    const esc = el.textContent.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    el.innerHTML = esc.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\*(?!\s)(.+?)\*/g, "<em>$1</em>");
+  }
+  document.querySelectorAll(".bubble.assistant span:last-child").forEach(renderMarkdown);
+
+  // Grow the textarea with its content, up to a limit.
+  function autosize() {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 200) + "px";
+  }
+  input.addEventListener("input", autosize);
 
   function bubble(role, text) {
     const div = document.createElement("div");
@@ -75,7 +125,6 @@
     body.textContent = text;
     div.append(who, body);
     messages.appendChild(div);
-    div.scrollIntoView({ block: "end", behavior: "smooth" });
     return body;
   }
 
@@ -100,10 +149,15 @@
   async function send(text) {
     if (!text.trim()) return;
     document.getElementById("suggestions")?.remove();
+    document.getElementById("chat-hero").hidden = true;
     document.getElementById("trace").innerHTML = "";
     bubble("user", text);
     const out = bubble("assistant", "");
+    out.parentElement.classList.add("typing");
+    stickToBottom = true;
+    scrollToBottom(true);
     input.value = "";
+    autosize();
     sendBtn.disabled = true;
     statusEl.textContent = "Melissa is thinking… 🎞️";
     let done = null;
@@ -124,16 +178,18 @@
           const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1);
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
-          if (ev.type === "text") { out.textContent += ev.text; statusEl.textContent = ""; }
+          if (ev.type === "text") { out.parentElement.classList.remove("typing"); out.textContent += ev.text; statusEl.textContent = ""; }
           else if (ev.type === "reset") out.textContent = "";
           else if (ev.type === "step") statusEl.textContent = `Checking ${ev.name}…`;
           else if (ev.type === "done") done = ev;
         }
-        out.parentElement.scrollIntoView({ block: "end" });
+        follow();
       }
       if (done) {
         out.textContent = done.reply;
+        renderMarkdown(out);
         renderTrace(done.trace || []);
+        follow();
         if (!done.error) {
           fetch("{{ url_for('ai.ai_chat_save') }}", {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -145,6 +201,7 @@
       out.textContent = "⚠️ Something went wrong reaching Melissa. Please try again.";
       console.error(err);
     } finally {
+      out.parentElement.classList.remove("typing");
       statusEl.textContent = "";
       sendBtn.disabled = false;
       input.focus();
@@ -156,6 +213,6 @@
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); }
   });
   document.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => send(b.textContent)));
-  window.scrollTo(0, document.body.scrollHeight);
+  scrollToBottom(false);  // open at the latest message
 </script>
 {% endblock %}

@@ -167,3 +167,24 @@ def test_think_blocks_are_hidden_even_when_split():
     f = ThinkFilter()
     chunks = ["<thi", "nk>let me reason", "</th", "ink>Hi there", "! a<b ok"]
     assert "".join(f.feed(c) for c in chunks) == "Hi there! a<b ok"
+
+
+@pytest.mark.parametrize("user,chunks,expected", [
+    ("Movies like Gone Girl", ["Movies like Gone Girl /no_", "think\n\nHow about ", "Parasite?"], "How about Parasite?"),
+    ("I'm tired, something light tonight", ["I'm tired, something light tonight! How", " about Coco?"], "How about Coco?"),
+    ("hey how are you", ["I'm", " doing great!"], "I'm doing great!"),
+    ("hey", ["Sure /no_think thing"], "Sure thing"),
+    ("hey", ["Hey!"], "Hey!"),
+])
+def test_echo_of_user_message_is_dropped(user, chunks, expected):
+    from app.agent import EchoFilter
+
+    f = EchoFilter(user)
+    assert ("".join(f.feed(c) for c in chunks) + f.flush()).strip() == expected
+
+
+def test_model_that_only_parrots_the_question_is_nudged(fake_tmdb):
+    llm = FakeLLM({"content": "Movies like Gone Girl /no_think"}, {"content": "Try Parasite (2019)."})
+    reply, trace = run_agent([], "Movies like Gone Girl", llm=llm)
+    assert reply == "Try Parasite (2019)."
+    assert len(llm.calls) == 2

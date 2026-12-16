@@ -72,6 +72,57 @@ def is_small_talk(text):
     return len(text.split()) <= 15 and not re.search(MOVIE_WORDS, text, re.IGNORECASE)
 
 
+class EchoFilter:
+    """Tiny models sometimes start by repeating the user's message (plus the
+    "/no_think" switch Ollama's qwen3 template adds). Hold back the first few
+    words until we know, then drop the echo."""
+
+    SWITCH = re.compile(r"\s*/no_think\b|\s*/think\b")
+
+    def __init__(self, user_message):
+        self.target = self._norm(user_message)
+        self.buffer, self.decided = "", False
+
+    @staticmethod
+    def _norm(text):
+        return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+    def _strip_echo(self, text):
+        out = self.SWITCH.sub("", text)
+        if self.target and self._norm(out).startswith(self.target):
+            for _ in self.target.split():
+                out = re.sub(r"^\W*\w+", "", out, count=1)
+            out = re.sub(r"^[\s!?.,:;-]+", "", out) or self.SWITCH.sub("", text)  # keep a reply that is only the echo
+        return out
+
+    def feed(self, text):
+        if self.decided:
+            return self.SWITCH.sub("", text)
+        self.buffer += text
+        norm = self._norm(self.SWITCH.sub("", self.buffer))
+        still_echoing = self.target.startswith(norm) or (
+            norm.startswith(self.target) and len(norm.split()) < len(self.target.split()) + 3)
+        if self.target and still_echoing and not self.buffer.endswith("/"):
+            return ""  # could still be an echo (or a half-written /no_think): wait
+        if self.buffer.rstrip().endswith(("/", "/no", "/no_", "/no_th", "/no_thi", "/no_thin")):
+            return ""
+        self.decided = True
+        return self._strip_echo(self.buffer)
+
+    def flush(self):
+        return "" if self.decided else self._strip_echo(self.buffer)
+
+
+def clean_reply(text, user_message):
+    f = EchoFilter(user_message)
+    return (f.feed(text) + f.flush()).strip()
+
+
+def _only_echo(text, user_message):
+    norm = EchoFilter._norm(EchoFilter.SWITCH.sub("", text))
+    return not norm or norm == EchoFilter._norm(user_message)
+
+
 def _timed(fn, *args, **kwargs):
     start = time.perf_counter()
     result = fn(*args, **kwargs)
@@ -158,12 +209,13 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
     # Fast path: plain conversation, no tools, no lookups.
     if is_small_talk(user_message):
         messages = [{"role": "system", "content": SMALL_TALK_PROMPT}] + history[-4:] + [{"role": "user", "content": user_message}]
-        t, text = time.perf_counter(), ""
+        t, text, echo = time.perf_counter(), "", EchoFilter(user_message)
         for kind, value in llm.chat_stream(messages, max_tokens=120):
             if kind == "text":
-                yield {"type": "text", "text": value}
+                if shown := echo.feed(value):
+                    yield {"type": "text", "text": shown}
             else:
-                text = value.get("content", "")
+                text = clean_reply(value.get("content", ""), user_message)
         trace.append({"type": "chat", "ms": int((time.perf_counter() - t) * 1000)})
         yield finish(text.strip())
         return
@@ -176,18 +228,25 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
     messages = [{"role": "system", "content": system}] + history + [{"role": "user", "content": user_message}]
 
     for step in range(max_steps):
-        t, reply = time.perf_counter(), {}
+        t, reply, echo = time.perf_counter(), {}, EchoFilter(user_message)
         for kind, value in llm.chat_stream(messages, tools=TOOL_SPECS):
             if kind == "text":
-                yield {"type": "text", "text": value}
+                if shown := echo.feed(value):
+                    yield {"type": "text", "text": shown}
             else:
                 reply = value
         ms = int((time.perf_counter() - t) * 1000)
         tool_calls = reply.get("tool_calls") or []
         if not tool_calls and (tool_calls := _text_tool_call(reply.get("content")) or []):
             yield {"type": "reset"}
+        if not tool_calls and step < max_steps - 1 and _only_echo(reply.get("content") or "", user_message):
+            # The model just parroted the question back; nudge it once.
+            yield {"type": "reset"}
+            trace.append({"type": "think", "step": step + 1, "ms": ms})
+            messages.append({"role": "system", "content": "Don't repeat the question. Give your pick now, using the facts above."})
+            continue
         if not tool_calls:
-            text = (reply.get("content") or "").strip()
+            text = clean_reply(reply.get("content") or "", user_message)
             trace.append({"type": "answer", "step": step + 1, "ms": ms})
             yield finish(text or "Sorry, I couldn't come up with a pick. Try telling me your mood?")
             return

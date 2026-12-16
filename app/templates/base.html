@@ -6,6 +6,9 @@
     <title>{% block title %}CineMatch{% endblock %}</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+    <script type="importmap">{ "imports": { "three": "{{ url_for('static', filename='vendor/three.module.min.js') }}" } }</script>
+    <script type="module" src="{{ url_for('static', filename='js/scene3d.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/tilt3d.js') }}"></script>
   </head>
   {% set ep = request.endpoint %}
   <body class="{% if ep in ['auth.login', 'auth.register'] %}auth-background{% elif selected_mood is defined %}{{ selected_mood|lower }}-mode{% else %}default-mode{% endif %}{% if ep == 'ai.ai_agent' %} chat-body{% endif %}">

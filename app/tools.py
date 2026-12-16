@@ -72,7 +72,8 @@ def search_movies(ctx, query):
     return {"results": [_brief(m, 500 if i == 0 else 120) for i, m in enumerate(data.get("results", [])[:5])]}
 
 
-def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True, match_all=False):
+def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True, match_all=False,
+                    max_runtime=None, min_year=None, max_year=None):
     genre_ids = map_genre_names_to_ids(genres or [])
     if mood:
         genre_ids += map_mood_to_genres().get(str(mood).capitalize(), [])
@@ -85,6 +86,12 @@ def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_r
         params["with_genres"] = ("," if match_all else "|").join(sorted(set(genre_ids)))  # all / any of these genres
     if year:
         params["primary_release_year"] = year
+    if min_year:
+        params["primary_release_date.gte"] = f"{int(min_year)}-01-01"
+    if max_year:
+        params["primary_release_date.lte"] = f"{int(max_year)}-12-31"
+    if max_runtime:
+        params["with_runtime.lte"] = int(max_runtime)
     if language:
         params["with_original_language"] = map_language_name_to_code(language) or language
     data = _tmdb("/discover/movie", **params)
@@ -224,6 +231,8 @@ TOOL_SPECS = [
               "genres": {"type": "array", "items": {"type": "string", "enum": GENRES}},
               "mood": {"type": "string", "enum": MOODS},
               "year": {"type": "integer"},
+              "min_year": {"type": "integer"},
+              "max_runtime": {"type": "integer", "description": "minutes"},
               "language": {"type": "string", "description": "e.g. English, Hindi, Korean"},
               "min_rating": {"type": "number", "description": "TMDB rating 0-10, default 6.5"},
           }),

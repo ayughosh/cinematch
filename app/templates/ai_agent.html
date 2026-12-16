@@ -156,7 +156,9 @@
   }
 
   async function send(text) {
-    if (!text.trim()) return;
+    // One message at a time: Enter or a suggestion mid-reply would start an overlapping request.
+    if (!text.trim() || sendBtn.disabled) return;
+    sendBtn.disabled = true;
     const history = chatHistory();
     document.getElementById("suggestions")?.remove();
     document.getElementById("chat-hero").hidden = true;

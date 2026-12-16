@@ -1,36 +1,205 @@
-from app.user import User
-from langchain.tools import tool
-from langchain.agents import Tool
-from datetime import date, timedelta
+"""Tools Melissa can call.
+
+Each tool has two parts:
+  - a JSON-schema description (TOOL_SPECS) that the model reads
+  - a plain Python function that does the work
+
+Tools that touch personal data take the user from ToolContext, which the
+server fills in from the login session. The model never chooses whose data
+it reads.
+"""
+import json
+import os
+from dataclasses import dataclass
+from typing import Optional
+
+from app.database_utils import get_db_connection
+from app.genre_mapping import genre_lookup, get_genre_names, map_genre_names_to_ids
+from app.language_mapping import map_language_name_to_code
+from app.mood_utils import map_mood_to_genres
+from app.network_utils import fetch_tmdb_with_retry
+
+TMDB = "https://api.themoviedb.org/3"
+WATCH_REGION = os.getenv("WATCH_REGION", "IN")
 
 
-@tool
-def get_mood_history(input_str: str) -> str:
-    """
-    Fetch mood history for a user. Input format: "<user_id>, this week"
-    Currently supports only "this week".
-    """
+@dataclass
+class ToolContext:
+    user_id: Optional[int] = None
+
+
+def _api_key():
+    return os.getenv("TMDB_API_KEY") or os.getenv("tmdb_api_key")
+
+
+def _tmdb(path, **params):
+    params["api_key"] = _api_key()
+    return fetch_tmdb_with_retry(f"{TMDB}{path}", params=params, retries=2)
+
+
+def _brief(movie):
+    return {
+        "id": movie.get("id"),
+        "title": movie.get("title"),
+        "year": (movie.get("release_date") or "")[:4],
+        "rating": movie.get("vote_average"),
+        "genres": get_genre_names(movie.get("genre_ids", [])),
+        "overview": (movie.get("overview") or "")[:200],
+    }
+
+
+def _watched_ids(user_id):
+    if not user_id:
+        return set()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT movie_id FROM watched_movies WHERE user_id = %s", (user_id,))
+    ids = {row[0] for row in cur.fetchall()}
+    cur.close()
+    conn.close()
+    return ids
+
+
+# ---- tool implementations ---------------------------------------------------
+
+def search_movies(ctx, query):
+    data = _tmdb("/search/movie", query=query)
+    if not data:
+        return {"error": "TMDB search failed"}
+    return {"results": [_brief(m) for m in data.get("results", [])[:5]]}
+
+
+def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_rating=6.5, exclude_watched=True):
+    genre_ids = map_genre_names_to_ids(genres or [])
+    if mood:
+        genre_ids += map_mood_to_genres().get(str(mood).capitalize(), [])
+    params = {
+        "sort_by": "popularity.desc",
+        "vote_average.gte": min_rating,
+        "vote_count.gte": 200,  # skip obscure titles with a handful of votes
+    }
+    if genre_ids:
+        params["with_genres"] = "|".join(sorted(set(genre_ids)))  # any of these genres
+    if year:
+        params["primary_release_year"] = year
+    if language:
+        params["with_original_language"] = map_language_name_to_code(language) or language
+    data = _tmdb("/discover/movie", **params)
+    if not data:
+        return {"error": "TMDB discover failed"}
+    seen = _watched_ids(ctx.user_id) if exclude_watched else set()
+    movies = [m for m in data.get("results", []) if m.get("id") not in seen]
+    return {"results": [_brief(m) for m in movies[:8]]}
+
+
+def where_to_watch(ctx, movie_id):
+    data = _tmdb(f"/movie/{int(movie_id)}/watch/providers")
+    if not data:
+        return {"error": "TMDB providers lookup failed"}
+    region = data.get("results", {}).get(WATCH_REGION)
+    if not region:
+        return {"region": WATCH_REGION, "available": False}
+    names = lambda key: [p["provider_name"] for p in region.get(key, [])]
+    return {
+        "region": WATCH_REGION,
+        "stream": names("flatrate"),
+        "rent": names("rent"),
+        "buy": names("buy"),
+        "source": "JustWatch via TMDB",
+    }
+
+
+def get_watch_history(ctx, limit=15):
+    if not ctx.user_id:
+        return {"error": "User is not logged in"}
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT movie_title, watch_count, last_watched FROM watched_movies
+           WHERE user_id = %s ORDER BY last_watched DESC LIMIT %s""",
+        (ctx.user_id, int(limit)),
+    )
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {
+        "watched": [
+            {"title": t, "times": c, "last": d.strftime("%Y-%m-%d"), "comfort_film": c >= 3}
+            for t, c, d in rows
+        ]
+    }
+
+
+def get_mood_history(ctx, days=7):
+    if not ctx.user_id:
+        return {"error": "User is not logged in"}
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT mood, timestamp FROM mood_logs
+           WHERE user_id = %s AND timestamp >= NOW() - make_interval(days => %s)
+           ORDER BY timestamp DESC""",
+        (ctx.user_id, int(days)),
+    )
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {"moods": [{"mood": m, "when": t.strftime("%a %d %b")} for m, t in rows]}
+
+
+# ---- registry ---------------------------------------------------------------
+
+def _spec(name, description, properties, required=()):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {"type": "object", "properties": properties, "required": list(required)},
+        },
+    }
+
+
+GENRES = sorted(genre_lookup.values())
+MOODS = sorted(map_mood_to_genres().keys())
+
+TOOL_SPECS = [
+    _spec("search_movies", "Find movies by title or keywords.",
+          {"query": {"type": "string", "description": "Title or keywords"}}, ["query"]),
+    _spec("discover_movies",
+          "Find well-rated movies by genre, mood, year or language. Excludes films the user already watched.",
+          {
+              "genres": {"type": "array", "items": {"type": "string", "enum": GENRES}},
+              "mood": {"type": "string", "enum": MOODS},
+              "year": {"type": "integer"},
+              "language": {"type": "string", "description": "e.g. English, Hindi, Korean"},
+              "min_rating": {"type": "number", "description": "TMDB rating 0-10, default 6.5"},
+          }),
+    _spec("where_to_watch", f"Streaming, rent and buy options for a movie in region {WATCH_REGION}.",
+          {"movie_id": {"type": "integer", "description": "TMDB movie id from another tool"}}, ["movie_id"]),
+    _spec("get_watch_history", "The logged-in user's recently watched movies and comfort films.",
+          {"limit": {"type": "integer"}}),
+    _spec("get_mood_history", "Moods the logged-in user picked recently.",
+          {"days": {"type": "integer", "description": "How many days back, default 7"}}),
+]
+
+TOOLS = {
+    "search_movies": search_movies,
+    "discover_movies": discover_movies,
+    "where_to_watch": where_to_watch,
+    "get_watch_history": get_watch_history,
+    "get_mood_history": get_mood_history,
+}
+
+
+def run_tool(name, args, ctx):
+    """Run a tool and return its result as a JSON string for the model."""
+    fn = TOOLS.get(name)
+    if not fn:
+        return json.dumps({"error": f"Unknown tool {name}"})
+    allowed = set(fn.__code__.co_varnames[1:fn.__code__.co_argcount])
+    clean = {k: v for k, v in (args or {}).items() if k in allowed}
     try:
-        user_id_str, date_range = input_str.split(",", 1)
-        user_id = int(user_id_str.strip().strip('"').strip("'"))
-        date_range = date_range.strip().lower()
-        print(f"[DEBUG] Raw user_id_str: {user_id_str}")
-
-        if date_range != "this week":
-            return "❌ Only 'this week' is supported for now."
-
-        today = date.today()
-        start_date = today - timedelta(days=today.weekday())  # Monday
-        end_date = start_date + timedelta(days=6)  # Sunday
-
-        return User.fetch_user_mood_history(user_id, start_date, end_date)
-
-    except Exception as e:
-        return f"❌ Tool error: {e}"
-
-
-mood_history_tool = Tool.from_function(
-    func=get_mood_history,
-    name="get_mood_history",
-    description="Fetch the mood history of a user for this week. Input: '<user_id>, this week'",
-)
+        return json.dumps(fn(ctx, **clean), default=str)
+    except Exception as e:  # report tool errors to the model instead of crashing the chat
+        return json.dumps({"error": f"{type(e).__name__}: {e}"})

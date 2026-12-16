@@ -1,11 +1,12 @@
 #!/bin/bash
+# Starts Ollama and pulls the model Melissa uses (needs tool-calling support).
+MODEL="${OLLAMA_MODEL:-qwen3:4b}"
 
 echo "Starting Ollama server..."
 ollama serve &
-
 sleep 5
 
-echo "Pulling Gemma"
-ollama pull gemma:2b
+echo "Pulling $MODEL"
+ollama pull "$MODEL"
 
-ollama run gemma:2b
+wait

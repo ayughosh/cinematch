@@ -1,49 +1,21 @@
-{% extends "base.html" %} {% block title %}Login - CineMatch{% endblock %} {%
-block content %}
-<div
-  class="container d-flex justify-content-center align-items-center min-vh-100"
->
-  <div
-    class="card shadow-lg p-5 rounded-4 my-5 text-white"
-    style="
-      max-width: 540px;
-      width: 100%;
-      min-height: 520px;
-      margin: 40px auto;
-      padding: 40px;
-      background-color: rgba(20, 20, 20, 0.9);
-    "
-  >
-    <h2 class="text-center mb-4">🎬 Login to CineMatch</h2>
+{% extends "base.html" %} {% block title %}Log in - CineMatch{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="cm-card auth-card">
+    <h2 class="cm-title text-center mb-1">Welcome back 🎬</h2>
+    <p class="cm-sub text-center mb-4">Log in to save watch history and comfort films.</p>
     <form method="POST" action="{{ url_for('auth.login') }}">
-      <div class="form-group mb-3">
+      <div class="form-group">
         <label for="email">Email</label>
-        <input
-          type="email"
-          name="email"
-          id="email"
-          class="form-control"
-          placeholder="Enter email"
-          required
-        />
+        <input type="email" name="email" id="email" class="form-control" placeholder="you@example.com" required autofocus />
       </div>
       <div class="form-group mb-4">
         <label for="password">Password</label>
-        <input
-          type="password"
-          name="password"
-          id="password"
-          class="form-control"
-          placeholder="Enter password"
-          required
-        />
+        <input type="password" name="password" id="password" class="form-control" placeholder="Your password" required />
       </div>
-      <button type="submit" class="btn btn-success w-100">Login</button>
+      <button type="submit" class="btn btn-cm btn-block">Log in</button>
     </form>
-    <p class="text-center mt-3 mb-0">
-      Don’t have an account?
-      <a href="{{ url_for('auth.register') }}">Register here</a>
-    </p>
+    <p class="text-center mt-4 mb-0 cm-sub">New here? <a href="{{ url_for('auth.register') }}">Create an account</a></p>
   </div>
 </div>
 {% endblock %}

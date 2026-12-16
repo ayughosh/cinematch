@@ -1,85 +1,72 @@
-<!-- app/templates/home.html -->
-{% extends "base.html" %} {% block title %}Home-CineMatch{% endblock %} {% block
-content %}
-<div class="text-center">
-  <h1 class="mb-4">🎬 Welcome to CineMatch!</h1>
-  <p class="mb-4">Movie & Anime Recommendations Based on Your Mood</p>
-  <!--Search Form-->
-  <form
-    action="/search"
-    method="get"
-    class="form-inline justify-content-center"
-  >
-    <div style="position: relative; display: inline-block">
-      <input
-        type="text"
-        name="query"
-        id="search-box"
-        class="form-control mr-2"
-        placeholder="Search for a movie or anime..."
-        required
-        autocomplete="off"
-      />
-      <div
-        id="suggestion-box"
-        class="dropdown-menu show"
-        style="display: none; position: absolute; z-index: 1000"
-      ></div>
-    </div>
+{% extends "base.html" %} {% block title %}CineMatch: what should we watch tonight?{% endblock %}
+{% block content %}
+<section class="cm-hero">
+  <h1>What should we <span>watch tonight?</span></h1>
+  <p class="cm-sub">Pick a mood, choose together, or let Melissa decide for you.</p>
 
-    <button type="submit" class="btn btn-primary">Search</button>
+  <form action="{{ url_for('main.search') }}" method="get" class="cm-search" autocomplete="off">
+    <input type="text" name="query" id="search-box" class="form-control" placeholder="Search for a movie..." required />
+    <button type="submit" class="btn btn-cm">Search</button>
+    <div id="suggestion-box" class="cm-suggest"></div>
   </form>
-  <!-- Mood Selection Cards Carousel -->
-  <h4 class="mt-5">Select a Mood</h4>
+</section>
+
+<section>
+  <h5 class="cm-title mt-4">How are you feeling?</h5>
   {% include 'mood_carousel.html' %}
+</section>
 
-  <a
-    href="/couple-form"
-    class="btn btn-outline-danger mt-4 feature-button couple-btn"
-    >💑 Try Couple Mode</a
-  >
-  <div>
-    <a
-      href="/comfort_films"
-      class="btn btn-outline-primary mt-4 feature-button comfort-btn"
-      >🎞️ View Comfort Films</a
-    >
-  </div>
-</div>
+<section class="feature-grid">
+  <a href="{{ url_for('ai.ai_agent') }}" class="cm-card feature-card">
+    <div class="icon">🤖</div>
+    <h5>Ask Melissa</h5>
+    <p>Tell her your mood and who you're with. She picks one film and tells you where to stream it.</p>
+  </a>
+  <a href="{{ url_for('main.couple_form') }}" class="cm-card feature-card">
+    <div class="icon">💑</div>
+    <h5>Couple Mode</h5>
+    <p>Two moods, two tastes, one movie you'll both enjoy.</p>
+  </a>
+  <a href="{{ url_for('main.comfort_films') }}" class="cm-card feature-card">
+    <div class="icon">🧸</div>
+    <h5>Comfort Films</h5>
+    <p>Movies you've watched three or more times, all in one place.</p>
+  </a>
+</section>
+{% endblock %}
 
+{% block scripts %}
 <script>
-  const searchBox = document.querySelector('input[name="query"]');
+  const searchBox = document.getElementById("search-box");
   const suggestionBox = document.getElementById("suggestion-box");
+  let timer;
 
-  searchBox.addEventListener("input", function () {
-    const query = this.value;
-
-    if (query.length > 3) {
-      suggestionBox.innerHTML = "";
-      suggestionBox.style.display = "none";
-      return;
-    }
-
-    fetch(`/suggest?q=${query}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const suggestionList = data.suggestions
-          .map(
-            (item) =>
-              `<button class="dropdown-item" type="button" onclick="selectMovie('${item}')">${item}</button>`
-          )
-          .join("");
-
-        suggestionBox.innerHTML = suggestionList;
-        suggestionBox.style.display = "block";
-      });
-  });
-
-  function selectMovie(title) {
-    searchBox.value = title;
+  function hideSuggestions() {
     suggestionBox.innerHTML = "";
     suggestionBox.style.display = "none";
   }
-</script>
 
+  searchBox.addEventListener("input", function () {
+    const query = this.value.trim();
+    clearTimeout(timer);
+    if (query.length < 3) return hideSuggestions();
+    timer = setTimeout(() => {
+      fetch(`/suggest?q=${encodeURIComponent(query)}`)
+        .then((res) => res.json())
+        .then((data) => {
+          suggestionBox.innerHTML = "";
+          (data.suggestions || []).forEach((title) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.textContent = title;
+            btn.onclick = () => { searchBox.value = title; hideSuggestions(); searchBox.form.submit(); };
+            suggestionBox.appendChild(btn);
+          });
+          suggestionBox.style.display = data.suggestions && data.suggestions.length ? "block" : "none";
+        })
+        .catch(hideSuggestions);
+    }, 250);
+  });
+  document.addEventListener("click", (e) => { if (!searchBox.form.contains(e.target)) hideSuggestions(); });
+</script>
 {% endblock %}

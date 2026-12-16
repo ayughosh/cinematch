@@ -1,17 +1,18 @@
-<!-- templates/mood_carousel.html -->
-<div class="carousel-wrapper">
-  <div class="carousel-3d">
-    <a href="/mood?mood=Happy" class="mood-card happy"><span>😊 Happy</span></a>
-    <a href="/mood?mood=Romantic" class="mood-card romantic"
-      ><span>❤️ Romantic</span></a
-    >
-    <a href="/mood?mood=Thrilling" class="mood-card thrilling"
-      ><span>😲 Thrilling</span></a
-    >
-    <a href="/mood?mood=Sad" class="mood-card sad"><span>😢 Sad</span></a>
-    <a href="/mood?mood=Intense" class="mood-card intense"
-      ><span>🔥 Intense</span></a
-    >
-    <a href="/mood?mood=Tired" class="mood-card tired"><span>😴 Tired</span></a>
-  </div>
+<!-- templates/mood_carousel.html: mood tiles, each with its original animated scene -->
+{% set moods = [
+  ('Happy', '😊', 'Feel-good comedies'),
+  ('Romantic', '❤️', 'Love stories'),
+  ('Thrilling', '😲', 'Edge-of-your-seat'),
+  ('Sad', '😢', 'A good cry'),
+  ('Intense', '🔥', 'Action & sci-fi'),
+  ('Tired', '😴', 'Easy, cosy watches'),
+] %}
+<div class="mood-grid">
+  {% for name, emoji, hint in moods %}
+    <a href="{{ url_for('main.mood_recommendation', mood=name) }}" class="mood-tile {{ name|lower }}">
+      <span class="emoji">{{ emoji }}</span>
+      <span class="name">{{ name }}</span>
+      <span class="hint">{{ hint }}</span>
+    </a>
+  {% endfor %}
 </div>

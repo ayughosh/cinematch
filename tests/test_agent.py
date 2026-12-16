@@ -263,3 +263,45 @@ def test_tmdb_outage_shows_retry_notice(monkeypatch):
     page = create_app().test_client().get("/filter?genre=Comedy").data.decode()
     assert "couldn't reach the movie database" in page and "Retry" in page
     assert "No movies found" not in page
+
+
+# --- Follow-ups keep earlier constraints --------------------------------
+
+def test_constraints():
+    from app.agent import constraints
+    assert constraints("something funny under 2 hours") == {"max_runtime": 120}
+    assert constraints("less than 90 mins please") == {"max_runtime": 90}
+    assert constraints("something like that but newer") == {"newer": True}
+
+
+def test_like_that_but_newer_keeps_runtime_and_mood(fake_tmdb, monkeypatch):
+    monkeypatch.setitem(tools.TOOLS, "search_movies", lambda ctx, query: {"results": [
+        {"id": 120467, "title": "The Grand Budapest Hotel", "year": "2014", "genres": ["Comedy", "Drama"]}]})
+    history = [{"role": "user", "content": "something funny under 2 hours"},
+               {"role": "assistant", "content": "Try **The Grand Budapest Hotel** (2014)."}]
+    llm = FakeLLM({"content": "Try Paddington 2."})
+    reply, trace = run_agent(history, "something like that but newer", llm=llm)
+    discover = [params for url, params in fake_tmdb if url.endswith("/discover/movie")]
+    assert discover and discover[0]["with_runtime.lte"] == 120
+    assert discover[0]["primary_release_date.gte"] == "2015-01-01"
+    assert discover[0]["with_genres"] == "18,35"  # Comedy and Drama, like the reference film
+    system = llm.calls[0][0]["content"]
+    assert "under 120 minutes, released 2015 or later" in system
+    assert "do NOT pick The Grand Budapest Hotel" in system
+
+
+def test_whats_x_about_looks_it_up(fake_tmdb, monkeypatch):
+    monkeypatch.setitem(tools.TOOLS, "search_movies", lambda ctx, query: {"results": [
+        {"id": 27205, "title": query, "year": "2010", "genres": ["Action"], "overview": "A thief who steals secrets."}]})
+    monkeypatch.setitem(tools.TOOLS, "where_to_watch", lambda ctx, movie_id: {"stream": []})
+    llm = FakeLLM({"content": "A thief steals secrets through dreams."})
+    run_agent([], "what's Inception about?", llm=llm)
+    assert "Looked up 'Inception'" in llm.calls[0][0]["content"]
+    assert "A thief who steals secrets." in llm.calls[0][0]["content"]
+
+
+def test_made_up_pick_is_sent_back_once(fake_tmdb):
+    llm = FakeLLM({"content": "How about *The World's End* (2013)?"}, {"content": "How about *Paddington 2* (2017)?"})
+    reply, trace = run_agent([], "something light tonight", llm=llm)
+    assert reply == "How about *Paddington 2* (2017)?"
+    assert "The World's End is not in the facts" in llm.calls[1][-1]["content"]

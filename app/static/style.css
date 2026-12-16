@@ -353,3 +353,12 @@ body.chat-body > main { flex: 1; min-height: 0; max-width: none; padding: 0; }
 #flash-messages .alert-warning { border-left-color: var(--thrilling); }
 
 .cm-footer { color: #66667a; font-size: 0.8rem; text-align: center; padding: 30px 0; border-top: 1px solid var(--border); margin-top: 40px; }
+
+/* Comfort films: why each film is here */
+.movie-card .actions > form:nth-child(3) { flex: 0 0 auto; }
+.movie-card .actions > form:nth-child(3) .btn { width: auto; padding: 6px 10px; }
+.comfort-why { font-size: 0.74rem; color: var(--muted); margin-top: 6px; }
+.comfort-how { padding: 12px 16px; font-size: 0.9rem; }
+.comfort-how summary { cursor: pointer; }
+.nearly { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.poster[data-signal] { cursor: pointer; }

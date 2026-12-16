@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Optional
 
+from app import comfort
 from app.database_utils import get_db_connection
 from app.genre_mapping import genre_lookup, get_genre_names, map_genre_names_to_ids
 from app.language_mapping import map_language_name_to_code
@@ -126,17 +127,18 @@ def get_watch_history(ctx, limit=15):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
-        """SELECT movie_title, watch_count, last_watched FROM watched_movies
+        """SELECT movie_id, movie_title, watch_count, last_watched FROM watched_movies
            WHERE user_id = %s ORDER BY last_watched DESC LIMIT %s""",
         (ctx.user_id, int(limit)),
     )
     rows = cur.fetchall()
     cur.close()
     conn.close()
+    comfort_ids = {f["movie_id"] for f in comfort.comfort_films(ctx.user_id)}
     return {
         "watched": [
-            {"title": t, "times": c, "last": d.strftime("%Y-%m-%d"), "comfort_film": c >= 3}
-            for t, c, d in rows
+            {"title": t, "times": c, "last": d.strftime("%Y-%m-%d"), "comfort_film": i in comfort_ids}
+            for i, t, c, d in rows
         ]
     }
 
@@ -156,6 +158,45 @@ def get_mood_history(ctx, days=7):
     cur.close()
     conn.close()
     return {"moods": [{"mood": m, "when": t.strftime("%a %d %b")} for m, t in rows]}
+
+
+def get_comfort_films(ctx):
+    """The user's comfort films, each with why it's there, plus films nearly there."""
+    if not ctx.user_id:
+        return {"error": "User is not logged in"}
+    films = comfort.films(ctx.user_id)
+    return {
+        "comfort_films": [{"title": f["title"], "why": ", ".join(f["reasons"])} for f in films if f["comfort"]],
+        "nearly_there": [{"title": f["title"], "points": f"{f['points']}/{comfort.COMFORT_POINTS}"}
+                         for f in films if not f["comfort"] and not f["manual"] and f["points"] >= 2][:5],
+    }
+
+
+def _resolve(title=None, movie_id=None):
+    """A film id and title from either one."""
+    if movie_id:
+        data = _tmdb(f"/movie/{int(movie_id)}") or {}
+        return int(movie_id), data.get("title") or title
+    found = (_tmdb("/search/movie", query=title) or {}).get("results", []) if title else []
+    return (found[0]["id"], found[0]["title"]) if found else (None, title)
+
+
+def _set_comfort(ctx, title, movie_id, state):
+    if not ctx.user_id:
+        return {"error": "The user must log in to keep comfort films."}
+    movie_id, title = _resolve(title, movie_id)
+    if not movie_id:
+        return {"error": f"Couldn't find a film called '{title}'."}
+    comfort.set_manual(ctx.user_id, movie_id, title, state)
+    return {"ok": True, "title": title, "comfort_film": state == "added"}
+
+
+def add_comfort_film(ctx, title=None, movie_id=None):
+    return _set_comfort(ctx, title, movie_id, "added")
+
+
+def remove_comfort_film(ctx, title=None, movie_id=None):
+    return _set_comfort(ctx, title, movie_id, "removed")
 
 
 # ---- registry ---------------------------------------------------------------
@@ -192,6 +233,11 @@ TOOL_SPECS = [
           {"limit": {"type": "integer"}}),
     _spec("get_mood_history", "Moods the logged-in user picked recently.",
           {"days": {"type": "integer", "description": "How many days back, default 7"}}),
+    _spec("get_comfort_films", "The user's comfort films and why each is there.", {}),
+    _spec("add_comfort_film", "Add a film to the user's comfort films when they ask.",
+          {"title": {"type": "string"}}, ["title"]),
+    _spec("remove_comfort_film", "Remove a film from the user's comfort films when they ask.",
+          {"title": {"type": "string"}}, ["title"]),
 ]
 
 TOOLS = {
@@ -200,6 +246,9 @@ TOOLS = {
     "where_to_watch": where_to_watch,
     "get_watch_history": get_watch_history,
     "get_mood_history": get_mood_history,
+    "get_comfort_films": get_comfort_films,
+    "add_comfort_film": add_comfort_film,
+    "remove_comfort_film": remove_comfort_film,
 }
 
 

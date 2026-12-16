@@ -21,6 +21,7 @@ import re
 import time
 
 from app.llm import OllamaChat
+from app import comfort
 from app.tools import TOOL_SPECS, TOOLS, ToolContext, run_tool
 
 MAX_STEPS = 4
@@ -39,6 +40,7 @@ SYSTEM_PROMPT = PERSONA + """ End the "what do we watch tonight?" decision fast.
 - Only state where a film streams if the facts say so; never guess a service.
 - Describe what a film is about ONLY from its "overview" in the facts. Don't add details it doesn't give (no directors, cast or awards unless the facts list them). If there's no overview, say you're not sure instead of guessing.
 - Read the whole conversation: "it", "that one" or "another one" refer to films mentioned earlier.
+- If the facts say a comfort-film change was made (or failed), just confirm it in one short sentence.
 - Don't repeat the user's message back to them. Keep replies under 70 words, warm and casual."""
 
 # Words in a message that map to one of Cinematch's moods, for prefetching.
@@ -81,6 +83,28 @@ GREETING = re.compile(r"^\W*(hi|hey|hello|yo|thanks|thank you|thx|bye|good ?nigh
 REPLY_TITLE = re.compile(r"\*{1,2}([^*\n]{2,80}?)\*{1,2}|[\"“]([A-Z0-9][^\"”\n]{1,80}?)[\"”]|([A-Z0-9][\w'’:&.-]*(?:\s+[\w'’:&.-]+){0,7}?)\s*\((?:19|20)\d\d\)")
 
 
+# "Add Paddington 2 to my comfort films", "remove it from comfort", "make this a comfort film"
+COMFORT_CHANGE = re.compile(r"\b(add|put|save|keep|make|mark|remove|delete|take|drop)\b\s*(.*?)\s*"
+                            r"\b(?:to|in|into|from|as|out of|off|a|my|the|\s)*comfort", re.IGNORECASE)
+COMFORT_LIST = re.compile(r"\b(what|which|show|list|see|my)\b.*\bcomfort", re.IGNORECASE)
+PRONOUN = re.compile(r"^(it|this|that|this one|that one|the film|the movie|this film|this movie|that film|that movie)?$",
+                     re.IGNORECASE)
+
+
+def comfort_request(text):
+    """('add'|'remove', title or None) when the user asks to change their comfort films."""
+    m = COMFORT_CHANGE.search(text)
+    if not m:
+        return None
+    action = "remove" if m.group(1).lower() in ("remove", "delete", "take", "drop") else "add"
+    title = re.sub(r"\b(my|the|films?|movies?|list|category)\s*$", "", m.group(2).strip(" '\"“”.,")).strip(" '\"“”.,")
+    return action, (None if PRONOUN.match(title) else title)
+
+
+# "tell me about Paddington 2", "have you seen Up": a capitalised name after these words is probably a film.
+NAMES_A_FILM = re.compile(r"\b(?i:about|seen|of)\s+[\"“']?(?!I\b)[A-Z0-9]")
+
+
 def _movie_talk(text):
     return bool(re.search(MOVIE_WORDS, text or "", re.IGNORECASE))
 
@@ -88,7 +112,7 @@ def _movie_talk(text):
 def is_small_talk(text, history=()):
     """Greetings and chit-chat: short messages with no sign of a movie request.
     A follow-up to an earlier movie conversation ("any other one?") is not small talk."""
-    if len(text.split()) > 15 or _movie_talk(text):
+    if len(text.split()) > 15 or _movie_talk(text) or NAMES_A_FILM.search(text):
         return False
     recent_movies = any(_movie_talk(m.get("content")) for m in list(history)[-4:])
     if recent_movies and FOLLOW_UP.search(text) and not GREETING.match(text):
@@ -224,15 +248,43 @@ def build_context(user_message, ctx, trace, history=()):
         if moods:
             parts.append("Moods picked this week: " + ", ".join(m["mood"] for m in moods[:5]))
 
-    title = detect_title(user_message)
-    request_text = user_message
     mentioned = titles_in_reply(last_reply(history))
+
+    # Comfort films: change them on request, or list them with the reasons.
+    change = comfort_request(user_message)
+    if change:
+        action, name = change
+        name = name or (mentioned[0] if mentioned else None)
+        if not name:
+            parts.append("The user wants to change their comfort films but didn't say which film. Ask which one.")
+        else:
+            result = _prefetch(trace, f"{action}_comfort_film", {"title": name}, ctx)
+            if result.get("ok"):
+                parts.append(f"Done: {'added' if action == 'add' else 'removed'} {result['title']} "
+                             f"{'to' if action == 'add' else 'from'} the user's Comfort Films.")
+            else:
+                parts.append(f"Couldn't change comfort films: {result.get('error')}")
+        return "\n".join(parts), True
+    if COMFORT_LIST.search(user_message) and not detect_mood(user_message):
+        data = _prefetch(trace, "get_comfort_films", {}, ctx)
+        if data.get("error"):
+            parts.append(data["error"])
+        else:
+            listed = [f"- {f['title']} ({f['why']})" for f in data["comfort_films"]] or ["- none yet"]
+            nearly = ", ".join(f"{f['title']} {f['points']}" for f in data["nearly_there"])
+            parts.append("The user's Comfort Films, with why each is there:\n" + "\n".join(listed)
+                         + (f"\nNearly comfort films (points): {nearly}" if nearly else ""))
+        return "\n".join(parts), True
+
+    title = detect_title(user_message)
+    user_named = bool(title)
+    request_text = user_message
     suggested = [t for m in history if m.get("role") == "assistant" for t in titles_in_reply(m["content"])]
     suggested = list(dict.fromkeys(suggested))[-10:]
     if not title and not detect_mood(user_message) and mentioned:
         if ABOUT_IT.search(user_message) and not WANTS_MORE.search(user_message):
             # "What is it about?" -> look up the film Melissa just suggested, so the plot comes from TMDB.
-            title = mentioned[0]
+            title, user_named = mentioned[0], True
             for name in mentioned:  # prefer a film the user named, e.g. "what is Paddington about?"
                 if name.lower() in user_message.lower():
                     title = name
@@ -246,6 +298,8 @@ def build_context(user_message, ctx, trace, history=()):
         found = _prefetch(trace, "search_movies", {"query": title}, ctx).get("results", [])
         if found:
             top = found[0]
+            if user_named and ctx.user_id:  # talking about a film counts toward Comfort Films
+                comfort.record(ctx.user_id, top["id"], top["title"], "mention")
             where = _prefetch(trace, "where_to_watch", {"movie_id": top["id"]}, ctx)
             top["stream"] = where.get("stream", [])
             wants_similar = re.search(r"like|similar", request_text, re.IGNORECASE)

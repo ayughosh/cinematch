@@ -15,6 +15,9 @@
   ];
 
   function attach(el, max) {
+    // the 3D stage (scene3d.js) moves these elements itself
+    var root = document.documentElement.classList;
+    if (root.contains("stage-pending") || root.contains("stage-3d")) return;
     if (el.dataset.tilt) return;
     el.dataset.tilt = "1";
     el.classList.add("tilt-3d");

@@ -300,14 +300,14 @@ def filter_form():
 
 @main.route("/filter")
 def filter_movies():
-    genre = request.args.get("genre")
-    year = request.args.get("year")
+    genre = request.args.get("genre") or ""
+    year = request.args.get("year") or ""
     language = request.args.get("language") or ""
     languagecode = map_language_name_to_code(language) if language else None
 
-    genre_ids = map_genre_names_to_ids(genre)
-    movies = get_movies_by_filter(genre_ids=genre_ids, year=year, language=languagecode)
+    genre_ids = map_genre_names_to_ids(genre) if genre else []
+    movies = get_movies_by_filter(genre_ids=genre_ids, year=year or None, language=languagecode)
 
     return render_template(
-        "results.html", movies=movies, query=f"{genre} {year} {language}"
+        "results.html", movies=movies, query=" ".join(p for p in (genre, year, language) if p) or "All movies"
     )

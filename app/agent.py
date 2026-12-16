@@ -127,8 +127,11 @@ class EchoFilter:
 
     SWITCH = re.compile(r"\s*/no_think\b|\s*/think\b")
 
+    MIN_WORDS = 3  # "hi" -> "Hi there!" is a greeting back, not an echo; only strip whole questions
+
     def __init__(self, user_message):
-        self.target = self._norm(user_message)
+        target = self._norm(user_message)
+        self.target = target if len(target.split()) >= self.MIN_WORDS else ""
         self.buffer, self.decided = "", False
 
     @staticmethod
@@ -137,11 +140,15 @@ class EchoFilter:
 
     def _strip_echo(self, text):
         out = self.SWITCH.sub("", text)
-        if self.target and self._norm(out).startswith(self.target):
+        if self.target and self._echoes(self._norm(out)):
             for _ in self.target.split():
                 out = re.sub(r"^\W*\w+", "", out, count=1)
             out = re.sub(r"^[\s!?.,:;-]+", "", out) or self.SWITCH.sub("", text)  # keep a reply that is only the echo
         return out
+
+    def _echoes(self, norm):
+        """True if the text starts with the user's whole message (ending on a word boundary)."""
+        return norm == self.target or norm.startswith(self.target + " ")
 
     def feed(self, text):
         if self.decided:
@@ -149,7 +156,7 @@ class EchoFilter:
         self.buffer += text
         norm = self._norm(self.SWITCH.sub("", self.buffer))
         still_echoing = self.target.startswith(norm) or (
-            norm.startswith(self.target) and len(norm.split()) < len(self.target.split()) + 3)
+            self._echoes(norm) and len(norm.split()) < len(self.target.split()) + 3)
         if self.target and still_echoing and not self.buffer.endswith("/"):
             return ""  # could still be an echo (or a half-written /no_think): wait
         if self.buffer.rstrip().endswith(("/", "/no", "/no_", "/no_th", "/no_thi", "/no_thin")):
@@ -183,10 +190,31 @@ def _prefetch(trace, name, args, ctx):
     return json.loads(result)
 
 
+FACT_FILMS = 3  # candidates shown to the model; every film costs prompt tokens, and CPUs read prompts slowly
+
+
+def film_line(movie, overview_chars=90):
+    """One compact line per film. Much shorter than JSON, so the model starts answering sooner."""
+    bits = [f"{movie.get('title')} ({movie.get('year') or '?'})"]
+    if movie.get("rating"):
+        bits.append(f"{movie['rating']:.1f}/10" if isinstance(movie["rating"], (int, float)) else str(movie["rating"]))
+    if movie.get("genres"):
+        bits.append("/".join(movie["genres"][:3]))
+    stream = movie.get("stream")
+    if stream:
+        bits.append("streams on " + ", ".join(stream[:3]) if isinstance(stream, list) else str(stream))
+    overview = (movie.get("overview") or "").strip()
+    if overview:
+        cut = overview[:overview_chars]
+        bits.append("overview: " + (cut if len(overview) <= overview_chars else cut.rsplit(" ", 1)[0] + "…"))
+    return "- " + " · ".join(bits)
+
+
 def build_context(user_message, ctx, trace, history=()):
-    """Fetch likely-needed data in code (fast) instead of via model tool calls (slow)."""
+    """Fetch likely-needed data in code (fast) instead of via model tool calls (slow).
+    Returns (facts text, covered): covered means the facts already answer the ask, so no tools are needed."""
     history = list(history)
-    parts = []
+    parts, covered = [], False
     if ctx.user_id:
         items = _prefetch(trace, "get_watch_history", {"limit": 8}, ctx).get("watched", [])
         if items:
@@ -199,6 +227,8 @@ def build_context(user_message, ctx, trace, history=()):
     title = detect_title(user_message)
     request_text = user_message
     mentioned = titles_in_reply(last_reply(history))
+    suggested = [t for m in history if m.get("role") == "assistant" for t in titles_in_reply(m["content"])]
+    suggested = list(dict.fromkeys(suggested))[-10:]
     if not title and not detect_mood(user_message) and mentioned:
         if ABOUT_IT.search(user_message) and not WANTS_MORE.search(user_message):
             # "What is it about?" -> look up the film Melissa just suggested, so the plot comes from TMDB.
@@ -210,8 +240,8 @@ def build_context(user_message, ctx, trace, history=()):
             # "Any other recommendation?" -> redo the earlier request, minus what was already suggested.
             request_text = earlier_request(history) or user_message
             title = detect_title(request_text)
-    if mentioned and WANTS_MORE.search(user_message):
-        parts.append("Already suggested in this chat (pick something DIFFERENT): " + ", ".join(mentioned))
+    if suggested and WANTS_MORE.search(user_message):
+        parts.append("Already suggested in this chat (pick something DIFFERENT): " + ", ".join(suggested))
     if title:
         found = _prefetch(trace, "search_movies", {"query": title}, ctx).get("results", [])
         if found:
@@ -224,22 +254,25 @@ def build_context(user_message, ctx, trace, history=()):
                 for genres in (top["genres"][:2], top["genres"][-1:]):  # both genres first, then the most specific one
                     found_similar = _prefetch(trace, "discover_movies", {"genres": genres, "match_all": True}, ctx).get("results", [])
                     similar += [m for m in found_similar
-                                if m["id"] != top["id"] and m not in similar and m.get("title") not in mentioned]
+                                if m["id"] != top["id"] and m not in similar and m.get("title") not in suggested]
                     if len(similar) >= 3:
                         break
                 if similar:
                     parts.append(f"The user wants something SIMILAR to {top['title']}, so do NOT pick {top['title']} itself. "
-                                 "Pick from these similar films (already fetched): " + json.dumps(similar, ensure_ascii=False))
+                                 "Pick from these similar films:\n" + "\n".join(film_line(m) for m in similar[:FACT_FILMS]))
+                    covered = True
             else:
-                parts.append(f"Looked up '{title}': " + json.dumps(top, ensure_ascii=False))
+                parts.append(f"Looked up '{title}':\n" + film_line(top, overview_chars=500))
+                covered = True
 
     mood = detect_mood(user_message) or (detect_mood(request_text) if request_text != user_message else None)
     if mood:
         results = _prefetch(trace, "discover_movies", {"mood": mood}, ctx).get("results", [])
-        results = [m for m in results if m.get("title") not in mentioned] or results
+        results = [m for m in results if m.get("title") not in suggested] or results
         if results:
-            parts.append(f"Candidates for a {mood.lower()} mood (already fetched): " + json.dumps(results, ensure_ascii=False))
-    return "\n".join(parts)
+            parts.append(f"Films for a {mood.lower()} mood:\n" + "\n".join(film_line(m) for m in results[:FACT_FILMS]))
+            covered = True
+    return "\n".join(parts), covered
 
 
 def _text_tool_call(content):
@@ -253,6 +286,14 @@ def _text_tool_call(content):
     except json.JSONDecodeError:
         return None
     return [{"function": {"name": data.get("name"), "arguments": data.get("arguments") or data.get("parameters") or {}}}]
+
+
+AGENT_HISTORY = 6  # messages the movie-picking path reads; the facts carry what was already suggested
+HISTORY_CHARS = 300
+
+
+def _trim(history, limit):
+    return [{"role": m["role"], "content": m["content"][:HISTORY_CHARS]} for m in list(history)[-limit:]]
 
 
 def stream_agent(history, user_message, user_id=None, username=None, llm=None, max_steps=MAX_STEPS):
@@ -274,7 +315,7 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
 
     # Fast path: plain conversation, no tools, no lookups.
     if is_small_talk(user_message, history):
-        messages = [{"role": "system", "content": SMALL_TALK_PROMPT}] + history + [{"role": "user", "content": user_message}]
+        messages = [{"role": "system", "content": SMALL_TALK_PROMPT}] + _trim(history, 12) + [{"role": "user", "content": user_message}]
         t, text, echo = time.perf_counter(), "", EchoFilter(user_message)
         for kind, value in llm.chat_stream(messages, max_tokens=120):
             if kind == "text":
@@ -287,15 +328,18 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
         return
 
     who = f"The user is {username} (logged in)." if user_id else "The user is not logged in."
-    context = build_context(user_message, ctx, trace, history)
+    context, covered = build_context(user_message, ctx, trace, history)
     for t in trace:
         yield {"type": "step", **t}
     system = SYSTEM_PROMPT + "\n" + who + ("\nFacts:\n" + context if context else "")
-    messages = [{"role": "system", "content": system}] + history + [{"role": "user", "content": user_message}]
+    messages = [{"role": "system", "content": system}] + _trim(history, AGENT_HISTORY) + [{"role": "user", "content": user_message}]
 
     for step in range(max_steps):
         t, reply, echo = time.perf_counter(), {}, EchoFilter(user_message)
-        for kind, value in llm.chat_stream(messages, tools=TOOL_SPECS):
+        # When the facts already cover the ask, leave the tool list out of the first call:
+        # it is ~450 tokens the model would otherwise have to read before answering.
+        tools = None if (covered and step == 0) else TOOL_SPECS
+        for kind, value in llm.chat_stream(messages, tools=tools):
             if kind == "text":
                 if shown := echo.feed(value):
                     yield {"type": "text", "text": shown}

@@ -8,7 +8,11 @@ import os
 import requests
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL") or os.getenv("BASE_URL") or "http://ollama:11434"
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:1.7b")
+# Keep the model in memory between chats; loading it is often the slowest part.
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+# A smaller context window is faster on CPU; our prompts stay well under it.
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
 
 
 class LLMError(RuntimeError):
@@ -31,9 +35,11 @@ class OllamaChat:
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "think": False,  # skip qwen3's long reasoning trace; much faster on CPU
-            "options": {"temperature": 0.4},
+            "keep_alive": OLLAMA_KEEP_ALIVE,
+            "options": {"temperature": 0.4, "num_ctx": OLLAMA_NUM_CTX, "num_predict": 400},
         }
+        if self.model.startswith("qwen3"):
+            body["think"] = False  # skip qwen3's long hidden reasoning; much faster
         if tools:
             body["tools"] = tools
         try:
@@ -42,3 +48,14 @@ class OllamaChat:
         except requests.RequestException as e:
             raise LLMError(f"Could not reach the model at {self.base_url}: {e}") from e
         return res.json().get("message", {})
+
+    def warm_up(self):
+        """Load the model into memory without generating anything."""
+        try:
+            requests.post(
+                f"{self.base_url}/api/generate",
+                json={"model": self.model, "keep_alive": OLLAMA_KEEP_ALIVE},
+                timeout=self.timeout,
+            )
+        except requests.RequestException:
+            pass  # Ollama may still be starting; the first chat will load it

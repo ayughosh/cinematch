@@ -11,16 +11,21 @@
   {% endfor %}
 
   {% if trace %}
+    {% set total = trace|selectattr('type', 'equalto', 'total')|first %}
     <details class="cm-card trace my-3 py-3">
-      <summary class="cm-sub">How Melissa decided ({{ trace|selectattr('type', 'equalto', 'tool')|list|length }} tool calls)</summary>
+      <summary class="cm-sub">How Melissa decided{% if total %} · {{ '%.1f'|format(total.ms / 1000) }}s with {{ total.model }}{% endif %}</summary>
       <ol class="mt-2 mb-0">
-        {% for t in trace %}
-          {% if t.type == 'tool' %}
-            <li><code>{{ t.name }}({{ t.args|tojson }})</code><br /><span class="text-muted">{{ t.result }}</span></li>
+        {% for t in trace if t.type != 'total' %}
+          {% if t.type == 'prefetch' %}
+            <li>Looked up <code>{{ t.name }}{% if t.args %}({{ t.args|tojson }}){% endif %}</code> before asking the model <span class="text-muted">· {{ t.ms }}ms</span></li>
+          {% elif t.type == 'think' %}
+            <li>Model asked for tools <span class="text-muted">· {{ t.ms }}ms</span></li>
+          {% elif t.type == 'tool' %}
+            <li><code>{{ t.name }}({{ t.args|tojson }})</code> <span class="text-muted">· {{ t.ms }}ms</span><br /><span class="text-muted">{{ t.result }}</span></li>
           {% elif t.type == 'limit' %}
             <li>Stopped after {{ t.step }} steps without a final answer.</li>
           {% else %}
-            <li>Answered.</li>
+            <li>Model wrote the answer <span class="text-muted">· {{ t.ms }}ms</span></li>
           {% endif %}
         {% endfor %}
       </ol>

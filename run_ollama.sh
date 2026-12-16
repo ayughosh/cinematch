@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts Ollama and pulls the model Melissa uses (needs tool-calling support).
-MODEL="${OLLAMA_MODEL:-qwen3:4b}"
+MODEL="${OLLAMA_MODEL:-qwen3:1.7b}"
 
 echo "Starting Ollama server..."
 ollama serve &

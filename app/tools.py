@@ -10,6 +10,7 @@ it reads.
 """
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Optional
 
@@ -44,7 +45,7 @@ def _brief(movie):
         "year": (movie.get("release_date") or "")[:4],
         "rating": movie.get("vote_average"),
         "genres": get_genre_names(movie.get("genre_ids", [])),
-        "overview": (movie.get("overview") or "")[:200],
+        "overview": (movie.get("overview") or "")[:120],
     }
 
 
@@ -88,8 +89,17 @@ def discover_movies(ctx, genres=None, mood=None, year=None, language=None, min_r
     if not data:
         return {"error": "TMDB discover failed"}
     seen = _watched_ids(ctx.user_id) if exclude_watched else set()
-    movies = [m for m in data.get("results", []) if m.get("id") not in seen]
-    return {"results": [_brief(m) for m in movies[:8]]}
+    movies = [_brief(m) for m in data.get("results", []) if m.get("id") not in seen][:5]
+    # Attach streaming info up front so the model rarely needs a where_to_watch round-trip.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for movie, providers in zip(movies, pool.map(_streaming, [m["id"] for m in movies[:3]])):
+            movie["stream"] = providers
+    return {"results": movies}
+
+
+def _streaming(movie_id):
+    info = where_to_watch(None, movie_id)
+    return info.get("stream") if info.get("available", True) and "error" not in info else []
 
 
 def where_to_watch(ctx, movie_id):
@@ -167,7 +177,7 @@ TOOL_SPECS = [
     _spec("search_movies", "Find movies by title or keywords.",
           {"query": {"type": "string", "description": "Title or keywords"}}, ["query"]),
     _spec("discover_movies",
-          "Find well-rated movies by genre, mood, year or language. Excludes films the user already watched.",
+          "Find well-rated movies by genre, mood, year or language. Skips watched films. Top results include where they stream.",
           {
               "genres": {"type": "array", "items": {"type": "string", "enum": GENRES}},
               "mood": {"type": "string", "enum": MOODS},

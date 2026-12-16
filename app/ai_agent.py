@@ -1,10 +1,11 @@
 import logging
+import threading
 
 from flask import Blueprint, redirect, render_template, request, session, url_for
 from flask_login import current_user
 
 from app.agent import run_agent
-from app.llm import LLMError
+from app.llm import LLMError, OllamaChat
 
 ai_bp = Blueprint("ai", __name__)
 
@@ -13,6 +14,8 @@ HISTORY_LIMIT = 8  # messages kept in the (cookie) session for follow-up questio
 
 @ai_bp.route("/ai-agent")
 def ai_agent():
+    # Load the model in the background while the user is typing.
+    threading.Thread(target=OllamaChat().warm_up, daemon=True).start()
     return render_template(
         "ai_agent.html", chat=session.get("chat", []), trace=session.get("last_trace", [])
     )
@@ -42,7 +45,7 @@ def ai_chat():
     ]
     session["chat"] = history[-HISTORY_LIMIT:]
     session["last_trace"] = [
-        {k: (str(v)[:200] if k == "result" else v) for k, v in t.items()} for t in trace
+        {k: (str(v)[:160] if k == "result" else v) for k, v in t.items()} for t in trace
     ]
     return redirect(url_for("ai.ai_agent"))
 

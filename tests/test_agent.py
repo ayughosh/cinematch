@@ -40,6 +40,8 @@ def fake_tmdb(monkeypatch):
 
     monkeypatch.setattr(tools, "fetch_tmdb_with_retry", fake)
     monkeypatch.setattr(tools, "_watched_ids", lambda user_id: {1} if user_id else set())
+    monkeypatch.setitem(tools.TOOLS, "get_watch_history", lambda ctx, limit=15: {"watched": []})
+    monkeypatch.setitem(tools.TOOLS, "get_mood_history", lambda ctx, days=7: {"moods": []})
     return requests
 
 
@@ -47,7 +49,19 @@ def test_plain_answer_needs_no_tools(fake_tmdb):
     llm = FakeLLM({"content": "Hi! Tell me your mood."})
     reply, trace = run_agent([], "hello", llm=llm)
     assert reply == "Hi! Tell me your mood."
-    assert trace == [{"type": "answer", "step": 1}]
+    assert [t["type"] for t in trace] == ["answer", "total"]
+    assert fake_tmdb == []  # no mood word, so nothing was prefetched
+
+
+def test_mood_message_is_answered_in_one_model_call(fake_tmdb):
+    llm = FakeLLM({"content": "Watch Paddington 2 (2017) on Netflix."})
+    reply, trace = run_agent([], "I'm so tired tonight", user_id=7, llm=llm)
+
+    assert len(llm.calls) == 1  # candidates were prefetched, so no tool round-trips
+    system = llm.calls[0][0]["content"]
+    assert "Paddington 2" in system and "Netflix" in system  # streaming info attached
+    assert "Seen It" not in system  # already-watched film filtered out
+    assert [t["type"] for t in trace] == ["prefetch", "prefetch", "answer", "total"]
 
 
 def test_tool_loop_feeds_results_back(fake_tmdb):
@@ -56,7 +70,7 @@ def test_tool_loop_feeds_results_back(fake_tmdb):
         tool_call("where_to_watch", movie_id=2),
         {"content": "Watch Paddington 2 (2017) on Netflix."},
     )
-    reply, trace = run_agent([], "I'm tired", user_id=7, username="ayu", llm=llm)
+    reply, trace = run_agent([], "what should I watch?", username="ayu", llm=llm)
 
     assert "Paddington 2" in reply
     assert [t.get("name") for t in trace if t["type"] == "tool"] == ["discover_movies", "where_to_watch"]
@@ -64,7 +78,7 @@ def test_tool_loop_feeds_results_back(fake_tmdb):
     tool_msg = llm.calls[1][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_name"] == "discover_movies"
     titles = [m["title"] for m in json.loads(tool_msg["content"])["results"]]
-    assert titles == ["Paddington 2"]
+    assert titles == ["Seen It", "Paddington 2"]  # logged out: nothing to filter
     # mood "Tired" became genre ids on the TMDB request
     assert fake_tmdb[0][1]["with_genres"] == "10751|16|35"
 
@@ -95,12 +109,13 @@ def test_unknown_tool_and_string_arguments(fake_tmdb):
     )
     reply, trace = run_agent([], "x", llm=llm)
     assert reply == "done"
-    assert "Unknown tool" in trace[0]["result"]
-    assert "Netflix" in trace[1]["result"]
+    tools_run = [t for t in trace if t["type"] == "tool"]
+    assert "Unknown tool" in tools_run[0]["result"]
+    assert "Netflix" in tools_run[1]["result"]
 
 
 def test_step_limit_stops_a_looping_model(fake_tmdb):
     llm = FakeLLM(*[tool_call("search_movies", query="x")] * 3)
     reply, trace = run_agent([], "x", llm=llm, max_steps=3)
-    assert trace[-1] == {"type": "limit", "step": 3}
+    assert {"type": "limit", "step": 3} in trace
     assert "circles" in reply

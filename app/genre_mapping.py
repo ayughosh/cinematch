@@ -31,6 +31,8 @@ def map_genre_names_to_ids(genre_names):
     Convert genre name(s) to TMDB genre ID(s).
     Accepts a string (e.g., 'Comedy') or list of strings.
     """
+    if not genre_names:
+        return []
     if isinstance(genre_names, str):
         genre_names = [genre_names]
 

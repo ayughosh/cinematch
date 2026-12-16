@@ -17,6 +17,8 @@ from app.language_mapping import (
 from flask import jsonify
 from flask import request, json
 from app.network_utils import fetch_tmdb_with_retry
+from app import comfort
+from concurrent.futures import ThreadPoolExecutor
 import os
 import requests
 import logging
@@ -70,27 +72,17 @@ def search():
 
 @main.route("/suggest", methods=["GET"])
 def suggest():
-    try:
-        query = request.args.get("q", "")
-    except Exception as e:
-        print("Error fetching query:", e)
-        print(query)
-
-    if not query:
-        print("No query provided")
-        # Handle the case where no query is provided
+    """Title autocomplete. Never errors: on any TMDB problem it just suggests nothing."""
+    query = request.args.get("q", "").strip()
+    if len(query) < 2:
         return jsonify({"suggestions": []})
-
-    url = "https://api.themoviedb.org/3/search/movie"
-    params = {"api_key": api_key, "query": query}
-
-    response = requests.get(url, params=params)
-    data = response.json()
-    suggestions = [movie["title"] for movie in data.get("results", [])][
-        :5
-    ]  # Top 5 matches
-
-    return jsonify({"suggestions": suggestions})
+    data = fetch_tmdb_with_retry(
+        "https://api.themoviedb.org/3/search/movie",
+        params={"api_key": api_key, "query": query},
+        retries=1,
+    )
+    results = (data or {}).get("results", []) if isinstance(data, dict) else []
+    return jsonify({"suggestions": [m.get("title") for m in results if m.get("title")][:5]})
 
 
 @main.route("/mood")
@@ -252,10 +244,10 @@ def mark_watched():
     cur.close()
     conn.close()
 
-    if watch_count >= 3:
-        flash(
-            f"🎥 '{movie_title}' is now a Comfort Film! You've watched it {watch_count} times! 🧸"
-        )
+    film = comfort.status(current_user.id, movie_id)
+    was_comfort = film and film["manual"] is None and film["points"] - comfort.POINTS["watch"] >= comfort.COMFORT_POINTS
+    if film and film["comfort"] and not was_comfort and film["manual"] is None:
+        flash(f"🧸 '{movie_title}' is now a Comfort Film! ({' · '.join(film['reasons'])})")
     elif watch_count > 1:
         flash(f"Movie marked as watched! You've watched it {watch_count} times.")
     else:
@@ -267,40 +259,48 @@ def mark_watched():
 @main.route("/comfort_films")
 @login_required
 def comfort_films():
-    # Inner helper function only for this route
-    def get_comfort_movies_for_user(user_id):
-        # Only fetch for the logged-in user
-        conn = get_db_connection()
-        cur = conn.cursor()
+    """Comfort films with the reasons each one is there, plus films that are nearly there."""
+    films = comfort.comfort_films(current_user.id)
 
-        # 📋 Fetch movies where watch_count >= 3
-        cur.execute(
-            """SELECT movie_id, movie_title, watch_count FROM watched_movies WHERE user_id = %s AND watch_count >= 3""",
-            (user_id,),
-        )
-        rows = cur.fetchall()
-        comfort_movies = []
+    def details(film):
+        data = fetch_tmdb_with_retry(
+            f"https://api.themoviedb.org/3/movie/{film['movie_id']}", params={"api_key": api_key, "language": "en-US"}
+        ) or {"id": film["movie_id"], "title": film["title"]}
+        data["genre_names"] = [g["name"] for g in data.get("genres", [])]
+        data["comfort"] = film
+        return data
 
-        for row in rows:
-            movie_id = row[0]  # (movie_id,) tuple
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        movies = list(pool.map(details, films))
+    return render_template(
+        "results.html", movies=movies, comfort_mode=True,
+        nearly=comfort.nearly(current_user.id), comfort_points=comfort.COMFORT_POINTS, points=comfort.POINTS,
+    )
 
-            # Fetch movie details from TMDB
-            tmdb_url = f"https://api.themoviedb.org/3/movie/{movie_id}"
-            params = {"api_key": api_key, "language": "en-US"}
-            movie_data = fetch_tmdb_with_retry(tmdb_url, params=params)
-            if movie_data:
-                comfort_movies.append(movie_data)
-            else:
-                logging.warning(f"⚠️ Failed to fetch movie {movie_id} retries")
 
-        conn.commit()
-        cur.close()
-        conn.close()
-        return comfort_movies
+@main.route("/comfort/<action>", methods=["POST"])
+@login_required
+def comfort_change(action):
+    """Add or remove a film by hand ('auto' hands it back to the signals)."""
+    movie_id, title = request.form.get("movie_id"), request.form.get("movie_title")
+    states = {"add": "added", "remove": "removed", "auto": None}
+    if action not in states or not (movie_id or "").isdigit():
+        flash("Could not tell which movie you meant.", "warning")
+    else:
+        comfort.set_manual(current_user.id, int(movie_id), title, states[action])
+        flash({"add": f"🧸 Added '{title}' to your Comfort Films.",
+               "remove": f"Removed '{title}' from your Comfort Films.",
+               "auto": f"'{title}' is back to automatic."}[action])
+    return redirect(request.referrer or url_for("main.comfort_films"))
 
-    comfort_movies = get_comfort_movies_for_user(current_user.id)
-    # 🎯 Pass these movies to movie_list.html or results.html
-    return render_template("results.html", movies=comfort_movies, comfort_mode=True)
+
+@main.route("/film-signal", methods=["POST"])
+def film_signal():
+    """The page reports when you open a film's details or click Where to watch (counts toward comfort films)."""
+    data = request.get_json(silent=True, force=True) or {}
+    if current_user.is_authenticated and data.get("kind") in ("open", "pick") and str(data.get("movie_id", "")).isdigit():
+        comfort.record(current_user.id, int(data["movie_id"]), str(data.get("title", ""))[:200] or None, data["kind"])
+    return ("", 204)
 
 
 @main.route("/filter-form")
@@ -310,14 +310,14 @@ def filter_form():
 
 @main.route("/filter")
 def filter_movies():
-    genre = request.args.get("genre")
-    year = request.args.get("year")
+    genre = request.args.get("genre") or ""
+    year = request.args.get("year") or ""
     language = request.args.get("language") or ""
     languagecode = map_language_name_to_code(language) if language else None
 
-    genre_ids = map_genre_names_to_ids(genre)
-    movies = get_movies_by_filter(genre_ids=genre_ids, year=year, language=languagecode)
+    genre_ids = map_genre_names_to_ids(genre) if genre else []
+    movies = get_movies_by_filter(genre_ids=genre_ids, year=year or None, language=languagecode)
 
     return render_template(
-        "results.html", movies=movies, query=f"{genre} {year} {language}"
+        "results.html", movies=movies, query=" ".join(p for p in (genre, year, language) if p) or "All movies"
     )

@@ -32,3 +32,17 @@ CREATE TABLE IF NOT EXISTS mood_logs (
     timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS mood_logs_user_time_idx ON mood_logs (user_id, timestamp);
+
+-- Comfort film signals (see app/comfort.py). The app also creates this table
+-- on first use, so older databases pick it up without a reset.
+CREATE TABLE IF NOT EXISTS film_signals (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    movie_id   INTEGER NOT NULL,
+    title      TEXT,
+    picks      INTEGER NOT NULL DEFAULT 0,
+    opens      INTEGER NOT NULL DEFAULT 0,
+    mentions   INTEGER NOT NULL DEFAULT 0,
+    manual     TEXT CHECK (manual IN ('added', 'removed')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, movie_id)
+);

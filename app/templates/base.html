@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
   </head>
   {% set ep = request.endpoint %}
-  <body class="{% if ep in ['auth.login', 'auth.register'] %}auth-background{% elif selected_mood is defined %}{{ selected_mood|lower }}-mode{% else %}default-mode{% endif %}">
+  <body class="{% if ep in ['auth.login', 'auth.register'] %}auth-background{% elif selected_mood is defined %}{{ selected_mood|lower }}-mode{% else %}default-mode{% endif %}{% if ep == 'ai.ai_agent' %} chat-body{% endif %}">
     <nav class="navbar navbar-expand-lg navbar-dark cm-nav">
       <div class="container">
         <a class="navbar-brand" href="{{ url_for('main.home') }}">🎬 <span>CineMatch</span></a>
@@ -43,9 +43,11 @@
 
     <main class="container">{% block content %}{% endblock %}</main>
 
+    {% if ep != 'ai.ai_agent' %}
     <footer class="cm-footer container">
       Movie data from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>. Streaming availability from JustWatch via TMDB.
     </footer>
+    {% endif %}
 
     <script src="https://code.jquery.com/jquery-3.5.1.slim.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>

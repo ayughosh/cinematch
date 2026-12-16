@@ -3,7 +3,7 @@
   <div>
     {% if comfort_mode %}
       <h2 class="cm-title mb-1">🧸 Your Comfort Films</h2>
-      <p class="cm-sub mb-0">Movies you've watched three or more times.</p>
+      <p class="cm-sub mb-0">Films you keep coming back to. Each one says why it's here.</p>
     {% elif couple_mode %}
       <h2 class="cm-title mb-1">💑 Picks for both of you</h2>
       <p class="cm-sub mb-0">Based on both your moods and genres.</p>
@@ -20,13 +20,28 @@
   </div>
 </div>
 
+{% if comfort_mode %}
+<details class="cm-card comfort-how mb-3">
+  <summary class="cm-sub">How a film becomes a comfort film</summary>
+  <p class="mb-1 mt-2">A film joins at <strong>{{ comfort_points }} points</strong>:
+    marked watched <strong>{{ points.watch }}</strong> · went with it (Where to watch) <strong>{{ points.pick }}</strong> ·
+    opened its plot or poster <strong>{{ points.open }}</strong> · came up with Melissa <strong>{{ points.mention }}</strong>.</p>
+  <p class="mb-0">You can also add or remove any film yourself, here or by asking Melissa (“add Paddington 2 to my comfort films”).</p>
+</details>
+{% if nearly %}
+<div class="nearly mb-3"><span class="cm-sub">Nearly there:</span>
+  {% for f in nearly %}<span class="chip" title="{{ f.reasons|join(' · ') }}">{{ f.title }} · {{ f.points }}/{{ comfort_points }}</span>{% endfor %}
+</div>
+{% endif %}
+{% endif %}
+
 {% if movies %}
 <div class="movie-grid">
   {% for movie in movies %}
   {% set year = (movie.release_date or '')[:4] %}
   {% set genres = movie.genre_names if movie.genre_names is defined else (movie.genres or [])|map(attribute='name')|list %}
-  <article class="movie-card">
-    <div class="poster">
+  <article class="movie-card" data-movie-id="{{ movie.id }}" data-title="{{ movie.title }}">
+    <div class="poster" data-signal="open">
       {% if movie.poster_path %}
         <img src="https://image.tmdb.org/t/p/w342{{ movie.poster_path }}" alt="{{ movie.title }} poster" loading="lazy" />
       {% else %}
@@ -42,7 +57,10 @@
         <div class="chips">{% for g in genres[:3] %}<span class="chip">{{ g }}</span>{% endfor %}</div>
       {% endif %}
       {% if movie.overview %}
-        <details><summary>Plot</summary>{{ movie.overview }}</details>
+        <details data-signal="open"><summary>Plot</summary>{{ movie.overview }}</details>
+      {% endif %}
+      {% if movie.comfort %}
+        <div class="comfort-why" title="{{ movie.comfort.points }} points">🧸 {{ movie.comfort.reasons|join(' · ') }}</div>
       {% endif %}
       <div class="actions">
         <form method="POST" action="{{ url_for('main.mark_watched') }}">
@@ -50,7 +68,18 @@
           <input type="hidden" name="movie_title" value="{{ movie.title }}" />
           <button type="submit" class="btn btn-cm btn-sm">✓ Watched</button>
         </form>
-        <a href="https://www.themoviedb.org/movie/{{ movie.id }}/watch" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Where to watch</a>
+        <a href="https://www.themoviedb.org/movie/{{ movie.id }}/watch" target="_blank" rel="noopener" class="btn btn-ghost btn-sm" data-signal="pick">Where to watch</a>
+        {% if current_user.is_authenticated %}
+        <form method="POST" action="{{ url_for('main.comfort_change', action='remove' if comfort_mode else 'add') }}">
+          <input type="hidden" name="movie_id" value="{{ movie.id }}" />
+          <input type="hidden" name="movie_title" value="{{ movie.title }}" />
+          {% if comfort_mode %}
+          <button type="submit" class="btn btn-ghost btn-sm" title="Remove from Comfort Films">Remove</button>
+          {% else %}
+          <button type="submit" class="btn btn-ghost btn-sm" title="Add to Comfort Films">🧸</button>
+          {% endif %}
+        </form>
+        {% endif %}
       </div>
     </div>
   </article>
@@ -58,12 +87,46 @@
 </div>
 {% else %}
 <div class="empty-state cm-card">
-  <div class="big">🍿</div>
-  {% if comfort_mode %}
-    <p>No comfort films yet. Mark a movie as watched three times and it shows up here.</p>
+  {% if g.tmdb_error %}
+  <div class="big">📡</div>
+    {% if g.tmdb_error == "key" %}
+    <p>The movie database (TMDB) rejected Cinematch's API key, so no movies could be loaded. Check <code>TMDB_API_KEY</code> in your <code>.env</code>.</p>
+    {% else %}
+    <p>We couldn't reach the movie database (TMDB) just now, so no movies could be loaded. Check your connection and try again.</p>
+    {% endif %}
+  <a href="{{ request.url }}" class="btn btn-cm mt-2 mr-2">Retry</a>
   {% else %}
+  <div class="big">🍿</div>
+    {% if comfort_mode %}
+    <p>No comfort films yet. Films get here as you watch them, open them and talk about them with Melissa, or add one yourself with the 🧸 button.</p>
+    {% else %}
     <p>No movies found. Try another search or mood.</p>
+    {% endif %}
   {% endif %}
   <a href="{{ url_for('main.home') }}" class="btn btn-cm mt-2">Back to home</a>
 </div>
+{% endif %}
+
+{% if current_user.is_authenticated %}
+<script>
+  // Count the films you look into or go with; they add up toward Comfort Films.
+  (function () {
+    const url = "{{ url_for('main.film_signal') }}";
+    function signal(el, kind) {
+      const card = el.closest("[data-movie-id]");
+      if (!card) return;
+      const body = JSON.stringify({ movie_id: card.dataset.movieId, title: card.dataset.title, kind });
+      navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+    }
+    document.querySelectorAll('details[data-signal="open"]').forEach((d) =>
+      d.addEventListener("toggle", () => { if (d.open) signal(d, "open"); }));
+    document.querySelectorAll('a[data-signal="pick"]').forEach((el) =>
+      el.addEventListener("click", () => signal(el, "pick")));
+    // Clicking the poster opens the plot (which counts once, via the toggle above).
+    document.querySelectorAll('.poster[data-signal="open"]').forEach((el) => el.addEventListener("click", () => {
+      const plot = el.closest("[data-movie-id]").querySelector('details[data-signal="open"]');
+      if (plot) plot.open = !plot.open; else signal(el, "open");
+    }));
+  })();
+</script>
 {% endif %}

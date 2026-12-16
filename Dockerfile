@@ -1,23 +1,20 @@
-# Use official lightweight Python image
 FROM python:3.12-slim
 
-# Set working directory inside container
 WORKDIR /app
 
-# Copy your entire project to /app (including run.py and app folder)
+# Install dependencies first, from requirements.txt alone, so this layer is
+# cached and code changes don't reinstall everything. psycopg2-binary ships its
+# own libpq, so no apt packages are needed.
+# The pip cache mount and generous timeout/retries make slow or flaky
+# connections much less likely to fail the build.
+COPY requirements.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --default-timeout=100 --retries 10 -r requirements.txt
+
+# Now copy the code (changes here only rebuild this fast layer)
 COPY . .
 
-# Install system dependencies (optional but safe for psycopg2 and others)
-RUN apt-get update && \
-    apt-get install -y curl gcc libpq-dev && \
-    rm -rf /var/lib/apt/lists/*
-
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Expose the port Flask (Gunicorn) will listen on inside container
 EXPOSE 5000
 
-# Start your Flask app using Gunicorn in production mode
-CMD ["gunicorn", "-w", "2", "--timeout", "120", "-b", "0.0.0.0:5000", "run:app"]
-
+# gthread workers keep long, streamed Melissa replies alive (sync workers were killed after 120s)
+CMD ["gunicorn", "-w", "2", "--worker-class", "gthread", "--threads", "8", "--timeout", "300", "-b", "0.0.0.0:5000", "run:app"]

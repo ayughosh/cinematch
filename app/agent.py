@@ -20,7 +20,9 @@ import logging
 import re
 import time
 
+from app.genre_mapping import get_genre_names
 from app.llm import OllamaChat
+from app.mood_utils import map_mood_to_genres
 from app import comfort
 from app.tools import TOOL_SPECS, TOOLS, ToolContext, run_tool
 
@@ -32,16 +34,13 @@ SMALL_TALK_PROMPT = PERSONA + """ Chat naturally and warmly, like a friend, in 1
 Read the whole conversation so far: if the user refers to something said earlier, answer in that context.
 If it fits, offer to pick a movie for tonight. Don't recommend new titles or describe any film's plot here."""
 
-SYSTEM_PROMPT = PERSONA + """ End the "what do we watch tonight?" decision fast.
-- Give ONE confident pick: title (year), one-line why, and where it streams if known. At most two backups.
-- Only recommend films from tool results or the facts below. Never invent titles or streaming services.
-- If the facts below already answer the request, reply straight away without calling tools.
-- Don't pick films the user already watched (unless they ask to rewatch something).
-- Only state where a film streams if the facts say so; never guess a service.
-- Describe what a film is about ONLY from its "overview" in the facts. Don't add details it doesn't give (no directors, cast or awards unless the facts list them). If there's no overview, say you're not sure instead of guessing.
-- Read the whole conversation: "it", "that one" or "another one" refer to films mentioned earlier.
-- If the facts say a comfort-film change was made (or failed), just confirm it in one short sentence.
-- Don't repeat the user's message back to them. Keep replies under 70 words, warm and casual."""
+SYSTEM_PROMPT = PERSONA + """ Help the user choose a film to watch, quickly.
+- Give ONE pick: *Title* (year), a one-line why, and where it streams. At most two backups.
+- Only use films, plots and streaming services from the facts or tool results. Never invent them;
+  if the facts don't say, say you're not sure. Answer straight away when the facts cover the request.
+- Skip films the user already watched unless they ask to rewatch.
+- "It", "that one" and "another one" refer to films earlier in the chat.
+- Don't repeat the user's message. Under 70 words, warm and casual."""
 
 # Words in a message that map to one of Cinematch's moods, for prefetching.
 MOOD_WORDS = {
@@ -104,7 +103,9 @@ def comfort_request(text):
     if not m:
         return None
     action = "remove" if m.group(1).lower() in ("remove", "delete", "take", "drop") else "add"
-    title = re.sub(r"\b(my|the|films?|movies?|list|category)\s*$", "", m.group(2).strip(" '\"“”.,")).strip(" '\"“”.,")
+    title = m.group(2).strip(" '\"“”.,")
+    title = re.sub(r"\s+\b(back|again|off|out|please)$", "", title, flags=re.IGNORECASE)
+    title = re.sub(r"\b(my|the|films?|movies?|list|category)\s*$", "", title).strip(" '\"“”.,")
     return action, (None if PRONOUN.match(title) else title)
 
 
@@ -120,6 +121,8 @@ MODIFIER = re.compile(r"\b(newer|more recent|recent|latest|modern|older|classic|
 LIKE_THAT = re.compile(r"\b(like|similar to) (that|this|it|those|them|the (?:first|last|second) one)\b|\bsimilar\b(?! to)",
                        re.IGNORECASE)
 CURRENT_YEAR = time.localtime().tm_year
+# Genre names for each mood ("Happy" -> ["Comedy", ...]), so "like that but newer" stays in the asked-for genre.
+MOOD_GENRES = {mood: get_genre_names([int(i) for i in ids]) for mood, ids in map_mood_to_genres().items()}
 WORD_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3}
 
 
@@ -179,6 +182,41 @@ def titles_in_reply(text):
 def _same_title(a, b):
     norm = lambda t: re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()  # noqa: E731
     return norm(a) == norm(b) or norm(a) in norm(b) or norm(b) in norm(a)
+
+
+def recent_film(history):
+    """The film "it" most likely means: the latest one named in the chat (by Melissa or the user)."""
+    for m in reversed(list(history)):
+        content = m.get("content", "")
+        titles = titles_in_reply(content) if m.get("role") == "assistant" else [t for t in (detect_title(content),) if t]
+        if titles:
+            return titles[0]
+    return None
+
+
+def comfort_reply(user_message, history, ctx, trace):
+    """Add or remove a comfort film in code and confirm from what actually happened.
+    Returns the reply text, or None when the message isn't a comfort-film change."""
+    change = comfort_request(user_message)
+    if not change:
+        return None
+    action, name = change
+    if not ctx.user_id:
+        return "Log in first and I'll keep your Comfort Films for you. 🧸"
+    name = name or recent_film(history)
+    if not name:
+        return f"Which film should I {action} {'to' if action == 'add' else 'from'} your Comfort Films?"
+    result = _prefetch(trace, f"{action}_comfort_film", {"title": name}, ctx)
+    if not result.get("ok"):
+        return f"I couldn't change your Comfort Films: {result.get('error', 'something went wrong')}"
+    film = f"*{result['title']}*" + (f" ({result['year']})" if result.get("year") else "")
+    if action == "add":
+        if result.get("was_comfort_film"):
+            return f"{film} is already in your Comfort Films. 🧸"
+        return f"Added {film} to your Comfort Films. 🧸 It stays there until you remove it."
+    if result.get("was_comfort_film"):
+        return f"Removed {film} from your Comfort Films. It won't come back on its own; ask me to add it back any time."
+    return f"{film} wasn't in your Comfort Films, and now it won't be added automatically."
 
 
 def last_reply(history):
@@ -325,21 +363,7 @@ def build_context(user_message, ctx, trace, history=()):
 
     mentioned = titles_in_reply(last_reply(history))
 
-    # Comfort films: change them on request, or list them with the reasons.
-    change = comfort_request(user_message)
-    if change:
-        action, name = change
-        name = name or (mentioned[0] if mentioned else None)
-        if not name:
-            parts.append("The user wants to change their comfort films but didn't say which film. Ask which one.")
-        else:
-            result = _prefetch(trace, f"{action}_comfort_film", {"title": name}, ctx)
-            if result.get("ok"):
-                parts.append(f"Done: {'added' if action == 'add' else 'removed'} {result['title']} "
-                             f"{'to' if action == 'add' else 'from'} the user's Comfort Films.")
-            else:
-                parts.append(f"Couldn't change comfort films: {result.get('error')}")
-        return "\n".join(parts), True
+    # Comfort films: list them with the reasons. (Changes are handled before this, in comfort_reply.)
     if COMFORT_LIST.search(user_message) and not detect_mood(user_message):
         data = _prefetch(trace, "get_comfort_films", {}, ctx)
         if data.get("error"):
@@ -385,9 +409,15 @@ def build_context(user_message, ctx, trace, history=()):
 
     similar_found = False
     if title or reference:
-        found = _prefetch(trace, "search_movies", {"query": title or reference}, ctx).get("results", [])
+        looked = _prefetch(trace, "search_movies", {"query": title or reference}, ctx)
+        found = looked.get("results", [])
+        if looked.get("error"):
+            parts.append(f"Looking up '{title or reference}' failed (the movie database didn't answer). "
+                         "Say you couldn't check it right now and to try again; don't describe it from memory.")
+            covered = True
         if found:
-            top = found[0]
+            exact = [m for m in found if (m.get("title") or "").lower() == (title or reference).lower()]
+            top = (exact or found)[0]
             if user_named and ctx.user_id:  # talking about a film counts toward Comfort Films
                 comfort.record(ctx.user_id, top["id"], top["title"], "mention")
             if reference or re.search(r"like|similar", request_text, re.IGNORECASE):
@@ -397,7 +427,15 @@ def build_context(user_message, ctx, trace, history=()):
                 if limits.pop("older", None):
                     limits["max_year"] = (year - 1) if year else 2000
                 similar = []
-                for genres in (top.get("genres", [])[:2], top.get("genres", [])[-1:]):  # both genres, then the last one
+                ref_genres = top.get("genres", [])
+                # Keep the genre the user asked for ("something funny" -> Comedy): the reference film's genres
+                # that fit the mood come first, and the fallback never drops them.
+                mood_genres = MOOD_GENRES.get(detect_mood(request_text) or detect_mood(user_message) or "", [])
+                keep = [g for g in ref_genres if g in mood_genres] or mood_genres[:1]
+                attempts = [ref_genres[:2]] + ([keep] if keep else [ref_genres[-1:]])
+                if keep and not set(keep) <= set(ref_genres[:2]):
+                    attempts[0] = list(dict.fromkeys(keep + ref_genres[:1]))
+                for genres in attempts:
                     if not genres:
                         continue
                     args = {"genres": genres, "match_all": True, **limits}
@@ -429,6 +467,30 @@ def build_context(user_message, ctx, trace, history=()):
     if limits and covered:
         parts.append("Keep to what the user asked: " + describe_limits(limits) + ". The films above already fit.")
     return "\n".join(parts), covered
+
+
+SERVICES = re.compile(r"\b(Netflix|Prime Video|Amazon Prime|Prime|JioHotstar|Hotstar|Disney\+?|Apple TV\+?|Zee5|"
+                      r"SonyLIV|Sony LIV|JioCinema|MUBI|Hulu|HBO Max|Peacock|Paramount\+?|Crunchyroll)\b")
+
+
+def fix_streaming(text, context):
+    """Small models sometimes add a streaming service the facts never mentioned. For the film picked,
+    drop sentences that name a service its facts don't list, and say what the facts actually say."""
+    picked = titles_in_reply(text)
+    if not picked:
+        return text
+    line = next((l for l in context.splitlines() if l.startswith("- ") and _same_title(picked[0], l[2:].split(" (")[0])), None)
+    if not line:
+        return text
+    def known(service):
+        return service.split()[0].lower() in line.lower()
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = [x for x in sentences if not any(not known(m.group(0)) for m in SERVICES.finditer(x))]
+    if len(kept) == len(sentences):
+        return text
+    m = re.search(r"streams on ([^·]+)", line)
+    kept.append(f"It streams on {m.group(1).strip()}." if m else "It isn't on a subscription streaming service in your region.")
+    return " ".join(kept)
 
 
 def _text_tool_call(content):
@@ -483,6 +545,16 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
         yield finish(text.strip())
         return
 
+    # Comfort-film changes run in code and are confirmed from the result, never by the model.
+    reply = comfort_reply(user_message, history, ctx, trace)
+    if reply is not None:
+        for t in trace:
+            yield {"type": "step", **t}
+        trace.append({"type": "answer", "step": 0, "ms": 0})
+        yield {"type": "text", "text": reply}
+        yield finish(reply)
+        return
+
     who = f"The user is {username} (logged in)." if user_id else "The user is not logged in."
     context, covered = build_context(user_message, ctx, trace, history)
     for t in trace:
@@ -499,7 +571,8 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
         # When the facts already cover the ask, leave the tool list out of the first call:
         # it is ~450 tokens the model would otherwise have to read before answering.
         tools = None if (covered and step == 0) else TOOL_SPECS
-        for kind, value in llm.chat_stream(messages, tools=tools):
+        # A pick is under 70 words; capping the length stops a rambling model early (CPU time is per token).
+        for kind, value in llm.chat_stream(messages, tools=tools, max_tokens=200 if tools is None else 400):
             if kind == "text":
                 if shown := echo.feed(value):
                     yield {"type": "text", "text": shown}
@@ -528,7 +601,7 @@ def stream_agent(history, user_message, user_id=None, username=None, llm=None, m
                                  + ", ".join(allowed) + ". Keep the same short style."})
                 continue
         if not tool_calls:
-            text = clean_reply(reply.get("content") or "", user_message)
+            text = fix_streaming(clean_reply(reply.get("content") or "", user_message), context)
             trace.append({"type": "answer", "step": step + 1, "ms": ms})
             yield finish(text or "Sorry, I couldn't come up with a pick. Try telling me your mood?")
             return

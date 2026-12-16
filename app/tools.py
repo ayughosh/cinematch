@@ -34,9 +34,9 @@ def _api_key():
     return os.getenv("TMDB_API_KEY") or os.getenv("tmdb_api_key")
 
 
-def _tmdb(path, **params):
+def _tmdb(path, retries=2, **params):
     params["api_key"] = _api_key()
-    return fetch_tmdb_with_retry(f"{TMDB}{path}", params=params, retries=2)
+    return fetch_tmdb_with_retry(f"{TMDB}{path}", params=params, retries=retries)
 
 
 def _brief(movie, overview_chars=120):
@@ -65,7 +65,7 @@ def _watched_ids(user_id):
 # ---- tool implementations ---------------------------------------------------
 
 def search_movies(ctx, query):
-    data = _tmdb("/search/movie", query=query)
+    data = _tmdb("/search/movie", retries=3, query=query)  # a dropped connection shouldn't lose a lookup
     if not data:
         return {"error": "TMDB search failed"}
     # The best match gets its full plot summary, so Melissa can describe it without guessing.
@@ -180,22 +180,33 @@ def get_comfort_films(ctx):
 
 
 def _resolve(title=None, movie_id=None):
-    """A film id and title from either one."""
+    """(id, title, year) for a film, from its id or its title. An exact title match beats TMDB's first result."""
     if movie_id:
         data = _tmdb(f"/movie/{int(movie_id)}") or {}
-        return int(movie_id), data.get("title") or title
-    found = (_tmdb("/search/movie", query=title) or {}).get("results", []) if title else []
-    return (found[0]["id"], found[0]["title"]) if found else (None, title)
+        return int(movie_id), data.get("title") or title, (data.get("release_date") or "")[:4]
+    data = _tmdb("/search/movie", retries=3, query=title) if title else None
+    if title and data is None:
+        return None, title, "unreachable"
+    found = (data or {}).get("results", [])
+    exact = [m for m in found if (m.get("title") or "").lower() == title.lower()]
+    best = (exact or found or [None])[0]
+    if not best:
+        return None, title, ""
+    return best["id"], best["title"], (best.get("release_date") or "")[:4]
 
 
 def _set_comfort(ctx, title, movie_id, state):
     if not ctx.user_id:
         return {"error": "The user must log in to keep comfort films."}
-    movie_id, title = _resolve(title, movie_id)
+    movie_id, title, year = _resolve(title, movie_id)
     if not movie_id:
+        if year == "unreachable":
+            return {"error": "The movie database (TMDB) didn't answer. Try again in a moment."}
         return {"error": f"Couldn't find a film called '{title}'."}
+    before = comfort.status(ctx.user_id, movie_id)
     comfort.set_manual(ctx.user_id, movie_id, title, state)
-    return {"ok": True, "title": title, "comfort_film": state == "added"}
+    return {"ok": True, "title": title, "year": year, "comfort_film": state == "added",
+            "was_comfort_film": bool(before and before["comfort"])}
 
 
 def add_comfort_film(ctx, title=None, movie_id=None):

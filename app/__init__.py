@@ -17,10 +17,12 @@ def create_app():
     from .routes import main
     from .auth import auth
     from .ai_agent import ai_bp
+    from .posters import posters_bp
 
     app.register_blueprint(main)
     app.register_blueprint(auth)
     app.register_blueprint(ai_bp)
+    app.register_blueprint(posters_bp)
 
     # Init login manager
     login_manager.init_app(app)

@@ -6,9 +6,22 @@
     <title>{% block title %}CineMatch{% endblock %}</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='stage.css') }}" />
+    <script>
+      // Hide the flat page for a moment while the 3D version builds (scene3d.js), unless 3D is off.
+      try {
+        if (window.WebGL2RenderingContext && localStorage.getItem("cm-flat") !== "1" && sessionStorage.getItem("cm-3d-failed") !== "1") {
+          document.documentElement.classList.add("stage-pending");
+          setTimeout(function () { document.documentElement.classList.remove("stage-pending"); }, 6000);
+        }
+      } catch (e) {}
+    </script>
+    <script type="importmap">{ "imports": { "three": "{{ url_for('static', filename='vendor/three.module.min.js') }}" } }</script>
+    <script type="module" src="{{ url_for('static', filename='js/scene3d.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/tilt3d.js') }}"></script>
   </head>
   {% set ep = request.endpoint %}
-  <body class="{% if ep in ['auth.login', 'auth.register'] %}auth-background{% elif selected_mood is defined %}{{ selected_mood|lower }}-mode{% else %}default-mode{% endif %}{% if ep == 'ai.ai_agent' %} chat-body{% endif %}">
+  <body data-stage="{{ stage|default('') }}" class="{% if ep in ['auth.login', 'auth.register'] %}auth-background{% elif selected_mood is defined %}{{ selected_mood|lower }}-mode{% else %}default-mode{% endif %}{% if ep == 'ai.ai_agent' %} chat-body{% endif %}">
     <nav class="navbar navbar-expand-lg navbar-dark cm-nav">
       <div class="container">
         <a class="navbar-brand" href="{{ url_for('main.home') }}">🎬 <span>CineMatch</span></a>
@@ -21,6 +34,7 @@
             <li class="nav-item"><a class="nav-link {% if ep == 'main.couple_form' %}active{% endif %}" href="{{ url_for('main.couple_form') }}">💑 Couple Mode</a></li>
             <li class="nav-item"><a class="nav-link {% if ep == 'main.comfort_films' %}active{% endif %}" href="{{ url_for('main.comfort_films') }}">🧸 Comfort Films</a></li>
             <li class="nav-item"><a class="nav-link {% if ep == 'main.filter_form' %}active{% endif %}" href="{{ url_for('main.filter_form') }}">🎯 Advanced Search</a></li>
+            <li class="nav-item view-toggle-item"><button type="button" class="nav-link btn btn-link" id="view-toggle" aria-pressed="true">📄 Flat view</button></li>
             {% if current_user.is_authenticated %}
               <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.logout') }}">Log out ({{ current_user.username }})</a></li>
             {% else %}

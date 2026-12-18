@@ -122,11 +122,9 @@
       d.addEventListener("toggle", () => { if (d.open) signal(d, "open"); }));
     document.querySelectorAll('a[data-signal="pick"]').forEach((el) =>
       el.addEventListener("click", () => signal(el, "pick")));
-    // Clicking the poster opens the plot (which counts once, via the toggle above).
-    document.querySelectorAll('.poster[data-signal="open"]').forEach((el) => el.addEventListener("click", () => {
-      const plot = el.closest("[data-movie-id]").querySelector('details[data-signal="open"]');
-      if (plot) plot.open = !plot.open; else signal(el, "open");
-    }));
+    // Clicking the poster opens its info sheet; that counts as opening the film. The plot stays
+    // folded so the sheet's buttons (Watched, Comfort) stay in view.
+    document.querySelectorAll('.poster[data-signal="open"]').forEach((el) => el.addEventListener("click", () => signal(el, "open")));
   })();
 </script>
 {% endif %}

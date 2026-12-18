@@ -46,13 +46,11 @@
 
   <div class="composer">
     <form id="chat-form" method="POST" action="{{ url_for('ai.ai_chat') }}">
-      {% if not chat %}
-        <div class="suggestions" id="suggestions">
+      <div class="suggestions" id="suggestions" {% if chat %}hidden{% endif %}>
           {% for s in ["Hey Melissa, how are you?", "I'm tired, something light", "Date night with my partner", "Something like Interstellar"] %}
             <button type="button" class="btn btn-ghost btn-sm" data-suggest>{{ s }}</button>
           {% endfor %}
         </div>
-      {% endif %}
       <div class="composer-box">
         <textarea name="user_input" rows="1" placeholder="Message Melissa…" required></textarea>
         <button type="submit" class="btn btn-cm" id="send" aria-label="Send">↑</button>

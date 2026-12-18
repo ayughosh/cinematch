@@ -12,7 +12,8 @@ auth = Blueprint("auth", __name__)
 @auth.route("/profile")
 @login_required
 def profile():
-    return "This is your private profile!"
+    # There is no separate profile page yet; your Comfort Films is the personal page.
+    return redirect(url_for("main.comfort_films"))
 
 
 # Register

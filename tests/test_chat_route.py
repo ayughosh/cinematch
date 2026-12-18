@@ -117,3 +117,8 @@ def test_start_over_cancels_the_running_reply(monkeypatch):
     ai_agent._running[cid] = ev
     client.post("/ai-chat/reset")
     assert ev.is_set()
+
+
+def test_cache_keys_cannot_collide():
+    from app.network_utils import _cache_key
+    assert _cache_key("u", {"query": "a&b=c"}) != _cache_key("u", {"query": "a", "b": "c"})

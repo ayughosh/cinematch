@@ -2,6 +2,7 @@ import copy
 import logging
 import threading
 import time
+from urllib.parse import urlencode
 
 import requests
 from flask import g, has_app_context
@@ -29,7 +30,8 @@ _cache_lock = threading.Lock()
 
 
 def _cache_key(url, params):
-    return url + "?" + "&".join(f"{k}={v}" for k, v in sorted((params or {}).items()))
+    # urlencode escapes "&" and "=" inside values, so a search like "a&b=c" can't collide with other params
+    return url + "?" + urlencode(sorted((params or {}).items()), doseq=True)
 
 
 def fetch_tmdb_with_retry(url, params=None, retries=3, delay=0.5):

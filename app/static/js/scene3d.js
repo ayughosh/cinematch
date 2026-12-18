@@ -38,7 +38,7 @@ function flat() {
 }
 
 async function main() {
-  const wantsFlat = localStorage.getItem("cm-flat") === "1" || sessionStorage.getItem("cm-3d-failed") === "1";
+  const wantsFlat = localStorage.getItem("cm-flat") === "1" || Number(sessionStorage.getItem("cm-3d-failed") || 0) >= 2;
   const fast = webgl2(true);
   const supported = fast || webgl2(false);
   if (supported) html.classList.add("can-3d");
@@ -55,10 +55,13 @@ async function main() {
     stage.start();
     html.classList.remove("stage-pending");
     window.cinematch3d = { kind, stage, get lite() { return stage.lite; } };
+    sessionStorage.removeItem("cm-3d-failed");
   } catch (err) {
     // never leave someone with a broken page: show the flat version instead
     console.error("CineMatch 3D failed, showing the flat page", err);
-    sessionStorage.setItem("cm-3d-failed", "1");
+    // One failure is often a blip (the server restarting mid-load), so try 3D once more;
+    // only after two failures in a row stay on the flat page for the rest of the visit.
+    sessionStorage.setItem("cm-3d-failed", String(Number(sessionStorage.getItem("cm-3d-failed") || 0) + 1));
     window.location.reload();
   }
 }

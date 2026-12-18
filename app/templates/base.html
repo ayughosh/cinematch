@@ -11,7 +11,7 @@
     <script>
       // Hide the flat page for a moment while the 3D version builds (scene3d.js), unless 3D is off.
       try {
-        if (window.WebGL2RenderingContext && localStorage.getItem("cm-flat") !== "1" && sessionStorage.getItem("cm-3d-failed") !== "1") {
+        if (window.WebGL2RenderingContext && localStorage.getItem("cm-flat") !== "1" && Number(sessionStorage.getItem("cm-3d-failed") || 0) < 2) {
           document.documentElement.classList.add("stage-pending");
           setTimeout(function () { document.documentElement.classList.remove("stage-pending"); }, 6000);
         }

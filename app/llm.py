@@ -3,8 +3,11 @@
 Kept deliberately small so the whole request/response shape is visible:
 https://docs.ollama.com/capabilities/tool-calling
 """
+import contextvars
 import json
 import os
+import socket
+import threading
 
 import requests
 
@@ -17,6 +20,31 @@ OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
 
 
 _CAN_THINK = {}
+
+
+# Set by the chat route for the reply being streamed. When it fires (Start over, or a
+# newer message from the same chat), the request to Ollama is cut off at once, so
+# the model stops working on an answer nobody will read and the next one starts sooner.
+cancel_event = contextvars.ContextVar("cancel_event", default=None)
+
+
+class Cancelled(Exception):
+    """The person started over or sent another message; this reply is no longer wanted."""
+
+
+def _cut_off(res, cancel, finished):
+    """Wait until the reply is cancelled (or finishes); on cancel, close the socket under it."""
+    while not cancel.wait(0.2):
+        if finished.is_set():
+            return
+    try:
+        res.raw._connection.sock.shutdown(socket.SHUT_RDWR)  # wakes the blocked read; Ollama sees the disconnect
+    except Exception:
+        pass
+    try:
+        res.close()
+    except Exception:
+        pass
 
 
 class LLMError(RuntimeError):
@@ -85,13 +113,19 @@ class OllamaChat:
     def chat_stream(self, messages, tools=None, max_tokens=400):
         """Stream a reply. Yields ("text", chunk) as words arrive, then
         ("message", full_assistant_message) once, including any tool_calls."""
+        cancel = cancel_event.get()
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
         body = self._body(messages, tools, True, max_tokens)
         content, tool_calls = [], []
         think_filter = ThinkFilter()
+        finished = threading.Event()
         try:
             # (connect timeout, time allowed between streamed chunks)
             with requests.post(f"{self.base_url}/api/chat", json=body, stream=True,
                                timeout=(10, self.timeout)) as res:
+                if cancel is not None:
+                    threading.Thread(target=_cut_off, args=(res, cancel, finished), daemon=True).start()
                 if res.status_code >= 400:
                     raise LLMError(f"Model error ({res.status_code}): {res.text[:200]}")
                 for line in res.iter_lines():
@@ -109,8 +143,16 @@ class OllamaChat:
                     tool_calls += msg.get("tool_calls") or []
                     if chunk.get("done"):
                         break
-        except requests.RequestException as e:
-            raise LLMError(f"Could not reach the model at {self.base_url}: {e}") from e
+        except Exception as e:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled() from e
+            if isinstance(e, requests.RequestException):
+                raise LLMError(f"Could not reach the model at {self.base_url}: {e}") from e
+            raise
+        finally:
+            finished.set()
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
         message = {"role": "assistant", "content": "".join(content)}
         if tool_calls:
             message["tool_calls"] = tool_calls

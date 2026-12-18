@@ -22,8 +22,8 @@
 }
 
 /* while the 3D version builds, don't flash the flat page */
-.stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]) > main,
-.stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]) > .cm-footer { visibility: hidden; }
+.stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]):not([data-stage="paper"]) > main,
+.stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]):not([data-stage="paper"]) > .cm-footer { visibility: hidden; }
 
 .view-toggle-item { display: none; }
 .can-3d .view-toggle-item { display: list-item; }
@@ -35,7 +35,7 @@ html.stage-3d body::before { content: none !important; } /* the flat mood GIF ov
 html.stage-3d .cm-footer { display: none; }
 html.stage-3d #cm-3d {
   position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0;
-  pointer-events: none; display: block; opacity: 0; transition: opacity 0.9s ease;
+  pointer-events: none; display: block; opacity: 0; transition: opacity 0.25s ease;
 }
 html.stage-ready #cm-3d { opacity: 1; }
 #cm-stage { position: fixed !important; top: 0; left: 0; z-index: 1; }
@@ -43,6 +43,12 @@ html.stage-ready #cm-3d { opacity: 1; }
 #cm-spacer { pointer-events: none; }
 html.stage-3d body.chat-body #cm-spacer { display: none; }
 html.stage-3d body.chat-body > main { position: relative; z-index: 2; }
+/* form pages: the forms are flat HTML in front of the room, not objects in 3D */
+html.stage-paper body > main { position: relative; z-index: 2; padding-top: 24px; }
+html.stage-paper #cm-spacer { display: none; }
+html.stage-paper .paper-stage { margin-left: auto !important; margin-right: auto !important; }
+html.stage-paper .sign-hero { display: table; margin: 0 auto 28px; }
+html.stage-paper .paper { box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55); }
 #cm-grain {
   position: fixed; inset: 0; z-index: 3; pointer-events: none;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.45  0 0 0 0 0.4  0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
@@ -265,7 +271,7 @@ html:not(.stage-gallery) .sheet-close { display: none; }
 .stage-paper .paper-stage .row { transform-style: preserve-3d; margin: 0; }
 .stage-paper .paper-stage .row > [class*="col-"] { transform-style: preserve-3d; }
 .stage-paper .paper-stage .paper { padding: 24px; }
-.stage-paper .paper-stage .person-card.paper { transform: translateZ(var(--lift)) rotateY(var(--turn)); }
+.stage-paper .paper-stage .person-card.paper { transform: rotate(calc(var(--turn) / 3)); }
 .stage-paper form > .text-center { margin: 22px 0 0 !important; }
 
 /* phones */

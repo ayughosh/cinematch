@@ -16,6 +16,12 @@ export { THREE };
 export const PX = 0.01;
 export const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+// The fly-in intro plays once per visit. After that, pages appear straight away,
+// so clicking around feels instant instead of waiting for things to fly in.
+export const firstVisit = (() => {
+  try { const seen = sessionStorage.getItem("cm-intro-seen") === "1"; sessionStorage.setItem("cm-intro-seen", "1"); return !seen; }
+  catch (e) { return true; }
+})();
 
 const FOV = 40;
 
@@ -26,7 +32,7 @@ export function createStage({ lite = false } = {}) {
   const canvas = document.createElement("canvas");
   canvas.id = "cm-3d";
   canvas.setAttribute("aria-hidden", "true");
-  const gl = new THREE.WebGLRenderer({ canvas, alpha: false, antialias: false, powerPreference: "low-power" });
+  const gl = new THREE.WebGLRenderer({ canvas, alpha: false, antialias: false, powerPreference: "high-performance" });
   gl.outputColorSpace = THREE.SRGBColorSpace;
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.toneMappingExposure = 1.05;
@@ -111,7 +117,7 @@ export function createStage({ lite = false } = {}) {
     obj.userData.pose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, s: 1, ...pose };
     obj.userData.now = { ...obj.userData.pose };
     obj.userData.speed = opts.speed || 7;
-    if (opts.from) Object.assign(obj.userData.now, opts.from);
+    if (opts.from && firstVisit && !reduceMotion) Object.assign(obj.userData.now, opts.from);
     applyPose(obj, obj.userData.now);
     (opts.parent || scene).add(obj);
     objects.push(obj);
@@ -173,13 +179,9 @@ export function createStage({ lite = false } = {}) {
 
   // Walk into a link: the camera dives towards it and the curtain falls, then we navigate.
   function diveTo(obj, href) {
-    if (reduceMotion) { window.location.href = href; return; }
-    const p = obj.getWorldPosition(new THREE.Vector3());
-    const sy = -scrollNow * PX;
-    rig.target.set(p.x, p.y - sy, -(view.baseZ - 1.6));
-    rig.lookTarget.set(p.x, p.y - sy, 0);
-    curtain.classList.add("down");
-    setTimeout(() => { window.location.href = href; }, 520);
+    // Go straight away: a half-second camera dive on every click made the site feel slow.
+    void obj;
+    window.location.href = href;
   }
   // Coming back with the browser's Back button must not leave the curtain down.
   window.addEventListener("pageshow", (e) => {
@@ -296,6 +298,7 @@ export function createStage({ lite = false } = {}) {
   window.addEventListener("pointermove", () => { if (still) dirty = true; }, { passive: true });
 
   function start() {
+    if (!firstVisit) { rig.offset.copy(rig.target); rig.look.copy(rig.lookTarget); }
     resize();
     update(0);
     render();

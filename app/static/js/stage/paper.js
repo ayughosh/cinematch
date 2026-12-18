@@ -1,9 +1,7 @@
 // Couple Mode, Advanced Search and other form pages: the page title is a painted
 // letterboard sign and each form is a sheet of paper pinned to the lobby wall.
-// The forms stay real forms; the two Couple Mode sheets stand out from the page.
-import { wobble, reduceMotion } from "./core.js";
+// The forms stay real, flat forms in front of the 3D room (see below).
 import { addRoom, addDust } from "./atmos.js";
-import { flowRows } from "./layout.js";
 
 export async function buildPaper(stage) {
   const main = document.querySelector("main");
@@ -23,45 +21,10 @@ export async function buildPaper(stage) {
       });
     }
   });
-  if (document.fonts && document.fonts.ready) await document.fonts.ready;
-
-  const objs = parts.map((part, i) => stage.addDom(part, {}, { from: { z: -700, rx: 25, y: -200 - i * 100 }, speed: 5 }));
-  main.hidden = true;
-
-  function layout(view) {
-    const maxW = Math.min(view.w - 32, 1100);
-    objs.forEach((o) => {
-      if (o.element.classList.contains("sign")) return;
-      const wide = o.element.querySelector(".row"); // two sheets side by side (Couple Mode)
-      o.element.style.width = Math.min(maxW, wide && view.w >= 760 ? 1000 : 640) + "px";
-    });
-    const top = view.h / 2 - 64 - 24;
-    const rows = objs.map((obj, i) => ({ items: [{ obj, tilt: obj.element.classList.contains("sign") ? 0.8 : 0.5, seed: i * 5 }], after: 30 }));
-    const used = flowRows(stage, rows, { top, maxW });
-    stage.setContentHeight(Math.max(view.h - 58, used + 80));
-    objs.forEach((o) => {
-      if (o.userData.shadow) o.remove(o.userData.shadow);
-      if (!o.element.classList.contains("paper-stage") || o.element.classList.contains("paper")) {
-        stage.shadow(o, o.element.offsetWidth, o.element.offsetHeight, { dz: 50 });
-      }
-    });
-  }
-  stage.onResize(layout);
-  // forms can change height (e.g. a <details> opening); keep the layout honest
-  if ("ResizeObserver" in window) {
-    let pending = false;
-    const ro = new ResizeObserver(() => {
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(() => { pending = false; layout(stage.view); });
-    });
-    objs.forEach((o) => ro.observe(o.element));
-  }
-  if (!reduceMotion) {
-    stage.rig.offset.set(0, 0.6, 5);
-    stage.rig.target.set(0, 0, 0);
-  }
-  void wobble;
+  stage.rig.parallax = 0.35; // a gentle drift behind the form, never under the pointer
+  // The forms stay ordinary, flat HTML on top of the 3D room. Floating them in 3D
+  // made them drift with the mouse, blurred their text and made the native
+  // dropdowns (genre, language) open in the wrong place.
 }
 
 // Melissa's chat keeps its own layout (a scrolling conversation), set inside the room.

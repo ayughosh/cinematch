@@ -13,7 +13,7 @@ import time
 import requests
 from flask import Blueprint, Response, abort, jsonify
 
-from app.network_utils import fetch_tmdb_with_retry
+from app.network_utils import fetch_tmdb_with_retry, http
 
 posters_bp = Blueprint("posters", __name__)
 
@@ -58,7 +58,7 @@ def tmdb_image(size, filename):
     if size not in SIZES or not FILE_RE.match(filename):
         abort(404)
     try:
-        r = requests.get(f"https://image.tmdb.org/t/p/{size}/{filename}", timeout=8)
+        r = http.get(f"https://image.tmdb.org/t/p/{size}/{filename}", timeout=8)
     except requests.exceptions.RequestException:
         abort(502)
     if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith("image/"):

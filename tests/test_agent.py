@@ -258,7 +258,7 @@ def test_tmdb_outage_shows_retry_notice(monkeypatch):
 
     def boom(*a, **k):
         raise requests.exceptions.ConnectionError("offline")
-    monkeypatch.setattr(nu.requests, "get", boom)
+    monkeypatch.setattr(nu.http, "get", boom)
     monkeypatch.setattr(nu.time, "sleep", lambda s: None)
     page = create_app().test_client().get("/filter?genre=Comedy").data.decode()
     assert "couldn't reach the movie database" in page and "Retry" in page

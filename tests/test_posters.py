@@ -9,7 +9,7 @@ class FakeResp:
 
 def test_image_proxy_only_serves_tmdb_poster_files(monkeypatch):
     seen = []
-    monkeypatch.setattr(posters.requests, "get", lambda url, timeout: seen.append(url) or FakeResp())
+    monkeypatch.setattr(posters.http, "get", lambda url, timeout: seen.append(url) or FakeResp())
     client = create_app().test_client()
     ok = client.get("/tmdb-img/w342/abcDEF123.jpg")
     assert ok.status_code == 200 and ok.data == b"jpg" and "max-age" in ok.headers["Cache-Control"]
@@ -21,7 +21,7 @@ def test_image_proxy_only_serves_tmdb_poster_files(monkeypatch):
 
 
 def test_image_proxy_rejects_non_images(monkeypatch):
-    monkeypatch.setattr(posters.requests, "get", lambda url, timeout: FakeResp(ctype="text/html"))
+    monkeypatch.setattr(posters.http, "get", lambda url, timeout: FakeResp(ctype="text/html"))
     assert create_app().test_client().get("/tmdb-img/w185/abcdef1.jpg").status_code == 404
 
 

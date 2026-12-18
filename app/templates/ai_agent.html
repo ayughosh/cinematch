@@ -60,7 +60,7 @@
     </form>
     <div class="composer-meta">
       <span id="status"></span>
-      <form method="POST" action="{{ url_for('ai.ai_reset') }}" class="d-inline">
+      <form id="reset-form" method="POST" action="{{ url_for('ai.ai_reset') }}" class="d-inline">
         <button type="submit" class="btn btn-link btn-sm p-0 text-muted">Start over</button>
       </form>
     </div>
@@ -147,6 +147,26 @@
       (total ? ` · ${(total.ms / 1000).toFixed(1)}s with ${esc(total.model)}` : "") + `</summary><ol class="mt-2 mb-0">${items}</ol></details>`;
   }
 
+  // Start over: clear the chat at once, stop any reply that is still coming in,
+  // and tell the server to forget the conversation. No page reload needed.
+  let turnId = 0;
+  let controller = null;
+  document.getElementById("reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    turnId++;
+    if (controller) controller.abort();
+    messages.innerHTML = "";
+    document.getElementById("trace").innerHTML = "";
+    document.getElementById("chat-hero").hidden = false;
+    const sug = document.getElementById("suggestions"); if (sug) sug.hidden = false;
+    statusEl.textContent = "";
+    sendBtn.disabled = false;
+    input.value = "";
+    autosize();
+    input.focus();
+    try { await fetch(e.target.action, { method: "POST", redirect: "manual" }); } catch (err) { /* cleared on screen anyway */ }
+  });
+
   // The conversation as the user sees it, sent with every message so Melissa can read it all.
   function chatHistory() {
     return [...messages.querySelectorAll(".bubble")].map((b) => {
@@ -160,7 +180,7 @@
     if (!text.trim() || sendBtn.disabled) return;
     sendBtn.disabled = true;
     const history = chatHistory();
-    document.getElementById("suggestions")?.remove();
+    const sug = document.getElementById("suggestions"); if (sug) sug.hidden = true;
     document.getElementById("chat-hero").hidden = true;
     document.getElementById("trace").innerHTML = "";
     bubble("user", text);
@@ -173,9 +193,12 @@
     sendBtn.disabled = true;
     statusEl.textContent = "Melissa is thinking… 🎞️";
     let done = null;
+    const turn = ++turnId;
+    controller = new AbortController();
     try {
       const res = await fetch("{{ url_for('ai.ai_chat_stream') }}", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history }),
+        signal: controller.signal,
       });
       if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
       const reader = res.body.getReader();
@@ -202,7 +225,7 @@
         renderMarkdown(out);
         renderTrace(done.trace || []);
         follow();
-        if (!done.error) {
+        if (!done.error && turn === turnId) {
           fetch("{{ url_for('ai.ai_chat_save') }}", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message: text, reply: done.reply, trace: done.trace }),
@@ -210,6 +233,7 @@
         }
       }
     } catch (err) {
+      if (turn !== turnId) return; // the chat was cleared with Start over
       out.textContent = "⚠️ Something went wrong reaching Melissa. Please try again.";
       console.error(err);
     } finally {

@@ -17,4 +17,5 @@ COPY . .
 EXPOSE 5000
 
 # gthread workers keep long, streamed Melissa replies alive (sync workers were killed after 120s)
-CMD ["gunicorn", "-w", "2", "--worker-class", "gthread", "--threads", "8", "--timeout", "300", "-b", "0.0.0.0:5000", "run:app"]
+# One worker (with threads) so the TMDB cache and the "cancel this reply" list are shared by every request.
+CMD ["gunicorn", "-w", "1", "--worker-class", "gthread", "--threads", "16", "--timeout", "300", "-b", "0.0.0.0:5000", "run:app"]

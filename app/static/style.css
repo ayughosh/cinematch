@@ -435,3 +435,4 @@ body.chat-body > main { flex: 1; min-height: 0; max-width: none; padding: 0; }
 .comfort-how summary { cursor: pointer; }
 .nearly { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .poster[data-signal] { cursor: pointer; }
+.suggestions[hidden] { display: none !important; }

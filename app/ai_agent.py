@@ -1,18 +1,37 @@
 import json
 import logging
 import threading
+import uuid
 
 from flask import Blueprint, Response, jsonify, redirect, render_template, request, session, stream_with_context, url_for
 from flask_login import current_user
 
 from app.agent import run_agent, stream_agent
-from app.llm import LLMError, OllamaChat
+from app.llm import Cancelled, LLMError, OllamaChat, cancel_event
 
 ai_bp = Blueprint("ai", __name__)
 
 HISTORY_LIMIT = 12  # messages (6 turns) Melissa reads on every request
 MESSAGE_CHARS = 600  # per message; keeps the prompt short and the session cookie under 4 KB
 MODEL_DOWN = "⚠️ I can't reach my brain (the language model) right now. If Ollama is still downloading the model, give it a minute and try again."
+
+
+# One running reply per chat. A newer message or Start over cancels the old one.
+_running = {}
+_running_lock = threading.Lock()
+
+
+def _chat_id():
+    if "cid" not in session:
+        session["cid"] = uuid.uuid4().hex
+    return session["cid"]
+
+
+def _cancel(cid):
+    with _running_lock:
+        ev = _running.pop(cid, None)
+    if ev is not None:
+        ev.set()
 
 
 def _who():
@@ -46,6 +65,7 @@ def _clean_history(raw):
 def ai_agent():
     # Load the model in the background while the user is typing.
     threading.Thread(target=OllamaChat().warm_up, daemon=True).start()
+    _chat_id()
     return render_template(
         "ai_agent.html", chat=session.get("chat", []), trace=session.get("last_trace", [])
     )
@@ -79,14 +99,27 @@ def ai_chat_stream():
     if history is None:
         history = session.get("chat", [])[-HISTORY_LIMIT:]
     user_id, username = _who()
+    cid = _chat_id()
+    _cancel(cid)  # the page only sends one at a time, but a second tab or a retry might not
+    cancel = threading.Event()
+    with _running_lock:
+        _running[cid] = cancel
 
     def events():
+        cancel_event.set(cancel)
         try:
             for event in stream_agent(history, user_input, user_id=user_id, username=username):
                 yield json.dumps(event, default=str) + "\n"
+        except (Cancelled, GeneratorExit):
+            cancel.set()  # also stops the model if the browser went away
+            return
         except LLMError as e:
             logging.error(e)
             yield json.dumps({"type": "done", "reply": MODEL_DOWN, "trace": [], "error": True}) + "\n"
+        finally:
+            with _running_lock:
+                if _running.get(cid) is cancel:
+                    del _running[cid]
 
     return Response(stream_with_context(events()), mimetype="application/x-ndjson",
                     headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
@@ -105,6 +138,7 @@ def ai_chat_save():
 
 @ai_bp.route("/ai-chat/reset", methods=["POST"])
 def ai_reset():
+    _cancel(session.get("cid"))
     session.pop("chat", None)
     session.pop("last_trace", None)
     return redirect(url_for("ai.ai_agent"))

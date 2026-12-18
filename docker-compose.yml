@@ -50,11 +50,13 @@ services:
       - "11434:11434"
     environment:
       - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3:1.7b}
-      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-5m}
     volumes:
       - ./run_ollama.sh:/bin/run_ollama.sh
       - ollama-models:/root/.ollama
     entrypoint: ["/bin/sh", "-c", "/bin/run_ollama.sh"]
+    # Keep the model from using every core and overheating the laptop (6 cores / 12 threads).
+    cpus: "4.0"
 volumes:
   pgdata:
   ollama-models:

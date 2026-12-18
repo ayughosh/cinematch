@@ -5,8 +5,8 @@
 //   paper    forms pinned to the wall: Couple Mode, Advanced Search (stage/paper.js)
 //   chat     Melissa's chat inside the room (stage/paper.js)
 //
-// The page underneath is the normal HTML. If WebGL2 is missing, the person
-// chose "Flat view", or anything here fails, that page is shown as it is.
+// 3D is the only view. The page underneath is the normal HTML: if WebGL2 is
+// missing, or a build fails twice, that page is shown as it is (never blank).
 // Three.js is vendored in /static/vendor and mapped to "three" in base.html.
 
 import { createStage } from "./stage/core.js";
@@ -38,12 +38,15 @@ function flat() {
 }
 
 async function main() {
-  const wantsFlat = localStorage.getItem("cm-flat") === "1" || Number(sessionStorage.getItem("cm-3d-failed") || 0) >= 2;
+  // 3D is the only view. Clear the old "Flat view" choice if a browser still has it.
+  try { localStorage.removeItem("cm-flat"); } catch (e) { /* storage off */ }
   const fast = webgl2(true);
   const supported = fast || webgl2(false);
   if (supported) html.classList.add("can-3d");
-  setupToggle(wantsFlat);
-  if (!kind || !BUILDERS[kind] || wantsFlat || !supported) return flat();
+  // After two failed builds in a row, show this one load as plain HTML (never a blank page).
+  const plainOnce = "cm-3d-plain:" + location.pathname;
+  if (sessionStorage.getItem(plainOnce)) { sessionStorage.removeItem(plainOnce); return flat(); }
+  if (!kind || !BUILDERS[kind] || !supported) return flat();
 
   try {
     const lite = !fast || window.matchMedia("(max-width: 760px)").matches;
@@ -55,27 +58,17 @@ async function main() {
     stage.start();
     html.classList.remove("stage-pending");
     window.cinematch3d = { kind, stage, get lite() { return stage.lite; } };
-    sessionStorage.removeItem("cm-3d-failed");
+    sessionStorage.removeItem("cm-3d-retry:" + location.pathname);
   } catch (err) {
-    // never leave someone with a broken page: show the flat version instead
-    console.error("CineMatch 3D failed, showing the flat page", err);
-    // One failure is often a blip (the server restarting mid-load), so try 3D once more;
-    // only after two failures in a row stay on the flat page for the rest of the visit.
-    sessionStorage.setItem("cm-3d-failed", String(Number(sessionStorage.getItem("cm-3d-failed") || 0) + 1));
+    // A failed build is usually a blip (the server restarting mid-load): reload once to get 3D back.
+    // If it fails again, reload this one page as plain HTML rather than leave it half-built or blank
+    // (the build may already have moved the content into the 3D scene). The next page tries 3D again.
+    console.error("CineMatch 3D failed to build", err);
+    const key = "cm-3d-retry:" + location.pathname;
+    if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, "1");
+    else { sessionStorage.removeItem(key); sessionStorage.setItem("cm-3d-plain:" + location.pathname, "1"); }
     window.location.reload();
   }
-}
-
-function setupToggle(isFlat) {
-  const btn = document.getElementById("view-toggle");
-  if (!btn) return;
-  btn.textContent = isFlat ? "🎞️ 3D view" : "📄 Flat view";
-  btn.setAttribute("aria-pressed", String(!isFlat));
-  btn.addEventListener("click", () => {
-    if (isFlat) { localStorage.removeItem("cm-flat"); sessionStorage.removeItem("cm-3d-failed"); }
-    else localStorage.setItem("cm-flat", "1");
-    window.location.reload();
-  });
 }
 
 main();

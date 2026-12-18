@@ -14,7 +14,11 @@ import requests
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL") or os.getenv("BASE_URL") or "http://ollama:11434"
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:1.7b")
 # Keep the model in memory between chats; loading it is often the slowest part.
-OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+# Unload the model 5 minutes after the last message so an idle laptop isn't holding it.
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "5m")
+# CPU threads the model may use. 4 of the 6 cores keeps the laptop cooler and responsive,
+# at the cost of somewhat slower replies. Raise it in .env if speed matters more than heat.
+OLLAMA_NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "4"))
 # A smaller context window is faster on CPU; our prompts stay well under it.
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
 
@@ -102,7 +106,7 @@ class OllamaChat:
             "messages": messages,
             "stream": stream,
             "keep_alive": OLLAMA_KEEP_ALIVE,
-            "options": {"temperature": 0.4, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens},
+            "options": {"temperature": 0.4, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens, "num_thread": OLLAMA_NUM_THREAD},
         }
         if self._can_think():
             body["think"] = False  # skip hidden reasoning; much faster

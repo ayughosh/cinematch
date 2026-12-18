@@ -67,7 +67,7 @@ export function createStage({ lite = false } = {}) {
     camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
     view.baseZ = (view.h / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2))) * PX;
-    gl.setPixelRatio(lite ? Math.min(window.devicePixelRatio || 1, 1) * 0.8 : Math.min(window.devicePixelRatio || 1, 1.5));
+    gl.setPixelRatio(lite ? Math.min(window.devicePixelRatio || 1, 1) * 0.8 : Math.min(window.devicePixelRatio || 1, 1));
     gl.setSize(view.w, view.h, false);
     css.setSize(view.w, view.h);
     resizeHooks.forEach((fn) => fn(view));
@@ -204,6 +204,18 @@ export function createStage({ lite = false } = {}) {
   const lastLook = new THREE.Vector3();
   const perf = { since: 0, n: 0, sum: 0, level: lite ? 1 : 0 };
 
+  // Keep the laptop cool: draw at most 30 frames a second, and once nobody has
+  // touched the page for a few seconds, stop the decorative motion (dust, bulbs,
+  // turning columns) so the GPU can rest. Any mouse move, scroll or key wakes it.
+  const FRAME_MS = 1000 / 30;
+  const IDLE_MS = 6000;
+  let lastDraw = 0;
+  let lastInput = performance.now();
+  const wake = () => { lastInput = performance.now(); };
+  ["pointermove", "pointerdown", "wheel", "scroll", "keydown", "touchstart"].forEach((ev) =>
+    window.addEventListener(ev, wake, { passive: true }));
+  const idle = () => performance.now() - lastInput > IDLE_MS;
+
   function update(dt) {
     t += dt;
     const k = 1 - Math.exp(-3 * dt);
@@ -229,8 +241,9 @@ export function createStage({ lite = false } = {}) {
     lastCam.copy(camera.position);
     lastLook.copy(look);
     if (easeObjects(dt)) changed = true;
+    const resting = still || idle();
     for (const fn of hooks) {
-      if (still && fn.decor) continue;
+      if (resting && fn.decor) continue;
       if (fn(dt, t) !== false && fn.decor) changed = true; // decorative hooks animate every frame
     }
     return changed;
@@ -244,6 +257,8 @@ export function createStage({ lite = false } = {}) {
   function frame(now) {
     if (!running) return;
     requestAnimationFrame(frame);
+    if (now - lastDraw < FRAME_MS - 2) return;
+    lastDraw = now;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     const changed = update(dt);
@@ -268,7 +283,7 @@ export function createStage({ lite = false } = {}) {
     perf.n = 0;
     perf.sum = 0;
     perf.win = 0;
-    if (avg < 34) return;
+    if (avg < 50) return; // frames are capped at 30 a second (33 ms), so only step down when they run well behind
     perf.level++;
     if (perf.level === 1) {
       lite = true;

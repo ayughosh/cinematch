@@ -25,9 +25,6 @@
 .stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]):not([data-stage="paper"]) > main,
 .stage-pending body[data-stage]:not([data-stage=""]):not([data-stage="chat"]):not([data-stage="paper"]) > .cm-footer { visibility: hidden; }
 
-.view-toggle-item { display: none; }
-.can-3d .view-toggle-item { display: list-item; }
-#view-toggle { border: 0; background: none; text-decoration: none; }
 
 /* ---- the stage layers ---------------------------------------------------- */
 html.stage-3d body { background: #0b0908; }

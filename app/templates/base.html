@@ -11,7 +11,7 @@
     <script>
       // Hide the flat page for a moment while the 3D version builds (scene3d.js), unless 3D is off.
       try {
-        if (window.WebGL2RenderingContext && localStorage.getItem("cm-flat") !== "1" && Number(sessionStorage.getItem("cm-3d-failed") || 0) < 2) {
+        if (window.WebGL2RenderingContext) {
           document.documentElement.classList.add("stage-pending");
           setTimeout(function () { document.documentElement.classList.remove("stage-pending"); }, 6000);
         }
@@ -35,7 +35,6 @@
             <li class="nav-item"><a class="nav-link {% if ep == 'main.couple_form' %}active{% endif %}" href="{{ url_for('main.couple_form') }}">💑 Couple Mode</a></li>
             <li class="nav-item"><a class="nav-link {% if ep == 'main.comfort_films' %}active{% endif %}" href="{{ url_for('main.comfort_films') }}">🧸 Comfort Films</a></li>
             <li class="nav-item"><a class="nav-link {% if ep == 'main.filter_form' %}active{% endif %}" href="{{ url_for('main.filter_form') }}">🎯 Advanced Search</a></li>
-            <li class="nav-item view-toggle-item"><button type="button" class="nav-link btn btn-link" id="view-toggle" aria-pressed="true">📄 Flat view</button></li>
             {% if current_user.is_authenticated %}
               <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.logout') }}">Log out ({{ current_user.username }})</a></li>
             {% else %}

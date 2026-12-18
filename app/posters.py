@@ -65,3 +65,14 @@ def tmdb_image(size, filename):
         abort(404)
     return Response(r.content, mimetype=r.headers["Content-Type"],
                     headers={"Cache-Control": "public, max-age=604800, immutable"})
+
+
+@posters_bp.route("/client-log", methods=["POST"])
+def client_log():
+    """Browser-side 3D problems (script errors, lost WebGL), so they show up in the server logs."""
+    from flask import request
+    import logging
+    text = request.get_data(as_text=True)[:2000]
+    ua = request.headers.get("User-Agent", "")[:120]
+    logging.warning("CLIENT 3D: %s | %s", text, ua)
+    return ("", 204)

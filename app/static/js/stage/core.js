@@ -309,7 +309,13 @@ export function createStage({ lite = false } = {}) {
     if (document.hidden) running = false;
     else if (!running) { running = true; last = performance.now(); dirty = true; requestAnimationFrame(frame); }
   });
-  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); running = false; });
+  // If the GPU drops the WebGL context (driver reset, GPU too busy), keep the page's real
+  // content on screen and redraw the room when the context comes back.
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    try { navigator.sendBeacon("/client-log", "webgl context lost on " + location.pathname); } catch (err) { /* ignore */ }
+  });
+  canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
   window.addEventListener("pointermove", () => { if (still) dirty = true; }, { passive: true });
 
   function start() {

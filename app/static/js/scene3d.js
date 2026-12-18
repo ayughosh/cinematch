@@ -11,6 +11,13 @@
 
 import { createStage } from "./stage/core.js";
 
+// Report problems to the server log, so a blank page on someone's machine can be diagnosed.
+function report(msg) {
+  try { navigator.sendBeacon("/client-log", String(msg).slice(0, 1800)); } catch (e) { /* ignore */ }
+}
+window.addEventListener("error", (e) => report("error: " + e.message + " @ " + (e.filename || "") + ":" + (e.lineno || "")));
+window.addEventListener("unhandledrejection", (e) => report("rejection: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+
 const html = document.documentElement;
 const kind = document.body.dataset.stage;
 const BUILDERS = {
@@ -64,6 +71,7 @@ async function main() {
     // If it fails again, reload this one page as plain HTML rather than leave it half-built or blank
     // (the build may already have moved the content into the 3D scene). The next page tries 3D again.
     console.error("CineMatch 3D failed to build", err);
+    report("build failed on " + location.pathname + ": " + (err && (err.stack || err.message) || err));
     const key = "cm-3d-retry:" + location.pathname;
     if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, "1");
     else { sessionStorage.removeItem(key); sessionStorage.setItem("cm-3d-plain:" + location.pathname, "1"); }

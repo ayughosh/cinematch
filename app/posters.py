@@ -72,7 +72,11 @@ def client_log():
     """Browser-side 3D problems (script errors, lost WebGL), so they show up in the server logs."""
     from flask import request
     import logging
-    text = request.get_data(as_text=True)[:2000]
+    if (request.content_length or 0) > 4096:
+        return ("", 413)
+    raw = request.stream.read(2000).decode("utf-8", "replace")
     ua = request.headers.get("User-Agent", "")[:120]
-    logging.warning("CLIENT 3D: %s | %s", text, ua)
+    # repr-style escaping keeps a newline in the text from faking extra log lines
+    clean = lambda s: s.encode("unicode_escape").decode("ascii")
+    logging.warning("CLIENT 3D: %s | %s", clean(raw), clean(ua))
     return ("", 204)
